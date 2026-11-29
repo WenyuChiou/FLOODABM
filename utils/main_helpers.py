@@ -39,13 +39,39 @@ def build_flood_bookkeeping_rows(
 
 
 def save_decisions_and_update_prev(
-    dec: pd.DataFrame, STATE: pd.DataFrame, year: int, DEC_DIR: Path
+    dec: pd.DataFrame, STATE: pd.DataFrame, year: int, DEC_DIR: Path, *, save_detail: bool = True
 ) -> pd.DataFrame:
-    """Save decisions CSV and return standardized dec_prev for next year."""
-    if {"i","i_orig","hh_idx_within_group"}.issubset(STATE.columns):
-        dec = dec.merge(STATE[["i","i_orig","hh_idx_within_group"]], on="i", how="left")
-    dec.to_csv(DEC_DIR / f"decisions_mgmix_{year}.csv", index=False, encoding="utf-8-sig")
+    """Return next-year insurance and optionally save household decisions."""
+    if save_detail:
+        if {"i", "i_orig", "hh_idx_within_group"}.issubset(STATE.columns):
+            dec = dec.merge(STATE[["i", "i_orig", "hh_idx_within_group"]], on="i", how="left")
+        dec.to_csv(DEC_DIR / f"decisions_mgmix_{year}.csv", index=False, encoding="utf-8-sig")
     return _standardize_has_FI_from_dec(dec).sort_values("i").reset_index(drop=True)
+
+
+def fixed_action_panel_row(
+    year: int, decisions: pd.DataFrame | None, next_state: pd.DataFrame, *, active: pd.DataFrame
+) -> dict[str, int]:
+    """Aggregate the live action categories needed by the cumulative-status plot."""
+    owned = active["group"].eq("owner")
+    owner_n = int(owned.sum())
+    renter_n = len(active) - owner_n
+    insured = [] if decisions is None else decisions.loc[decisions["action"].eq("FI"), "i"]
+    owners_next = next_state.loc[next_state["group"].eq("owner"), ["i", "eh_done"]]
+    eh = owners_next["eh_done"].astype(bool)
+    fi = owners_next["i"].isin(insured)
+    renter_fi = renter_rl = 0
+    if decisions is not None:
+        renter_dec = decisions.loc[decisions["group"].eq("renter")]
+        renter_fi = int(renter_dec["action"].eq("FI").sum())
+        renter_rl = int(renter_dec["action_realized"].eq("RL").sum())
+    return {
+        "year": year, "owner_n": owner_n, "owner_both": int((eh & fi).sum()),
+        "owner_eh": int((eh & ~fi).sum()), "owner_fi": int((~eh & fi).sum()),
+        "owner_bp": owner_n - len(owners_next), "owner_dn": int((~eh & ~fi).sum()),
+        "renter_n": renter_n, "renter_fi": renter_fi, "renter_rl": renter_rl,
+        "renter_dn": renter_n - renter_fi - renter_rl,
+    }
 
 
 def save_action_shares(
@@ -75,10 +101,10 @@ def save_action_shares(
             ["year", "tract_geoid"]
         )["RL_attempted"].sum().rename("renter_n_RL_attempted")
         split_tbl = split_tbl.join(attempts, on=["year", "tract_geoid"], validate="one_to_one")
-    st_next = STATE_NEXT.copy()
-    st_next["tract_geoid"] = st_next["tract_geoid"].astype(str)
-    st_next["eh_done"] = st_next.get("eh_done", False)
-    owners = st_next[st_next["group"].str.lower().eq("owner")].copy()
+    owners = STATE_NEXT.loc[
+        STATE_NEXT["group"].str.lower().eq("owner"), ["tract_geoid"]
+    ].assign(eh_done=STATE_NEXT.get("eh_done", False))
+    owners["tract_geoid"] = owners["tract_geoid"].astype(str)
     cov = (
         owners.groupby("tract_geoid", dropna=False)["eh_done"].agg(
             eh_covered=lambda s: s.astype(bool).sum(), n_owner="size"
@@ -167,7 +193,8 @@ def save_next_year_state(
 
 
 def handle_no_action_year(
-    STATE: pd.DataFrame, year: int, DEC_DIR: Path, tp_rows: list[dict], TRACT_PSY: pd.DataFrame | None
+    STATE: pd.DataFrame, year: int, DEC_DIR: Path, tp_rows: list[dict], TRACT_PSY: pd.DataFrame | None,
+    *, save_detail: bool = True,
 ) -> pd.DataFrame:
     """Create placeholder decisions/splits for NO_ACTION mode and return dec_prev."""
     dec = pd.DataFrame({
@@ -177,7 +204,8 @@ def handle_no_action_year(
         "action": "None",
         "has_FI": pd.to_numeric(STATE.get("has_FI", 0), errors="coerce").fillna(0).astype(int),
     })
-    dec.to_csv(DEC_DIR / f"decisions_mgmix_{year}.csv", index=False, encoding="utf-8-sig")
+    if save_detail:
+        dec.to_csv(DEC_DIR / f"decisions_mgmix_{year}.csv", index=False, encoding="utf-8-sig")
 
     split_tbl = pd.DataFrame({"tract_geoid": sorted(set(STATE["tract_geoid"].astype(str)))})
     for col in [

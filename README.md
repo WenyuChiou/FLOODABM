@@ -92,12 +92,16 @@ With the default model (`baseline`), the adaptation run writes to `outputs/basel
 
 > To generate PNGs separately, see the [figure guide](docs/WRR_FIGURE_CHECKS.md).
 
+### Fixed residential locations
+
+The fixed-point configuration runs each household at its assigned residential point with site-year water depths. It carries geographic SFHA into decisions, applies buyouts and moves after event accounting, and defaults to compact, plot-ready output. See the [fixed-point guide](docs/FIXED_POINT_SIMULATION.md) for the input contract, coverage handling and run and plotting commands.
+
 ### CLI Arguments
 
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `--scenario` | `baseline` | `baseline` (with adaptation) or `worst` (no-adaptation) |
-| `--output-mode` | `full` | `full` / `summary` / `minimal` |
+| `--output-mode` | `full` for grid mode, `summary` for fixed-point mode | `full` / `summary` / `minimal` |
 | `--out-root` | `outputs/` | Output directory |
 | `--deterministic` | off | Fixed RNG seed for reproducibility |
 | `--no-plots` | off | Skip figure generation |

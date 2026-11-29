@@ -112,6 +112,7 @@ from utils.main_helpers import (
     build_flood_bookkeeping_rows,
     save_decisions_and_update_prev,
     save_action_shares,
+    fixed_action_panel_row,
     append_tp_trajectory,
     advance_state_for_next_year,
     save_next_year_state,
@@ -490,7 +491,10 @@ def run_single_scenario(
     print(f"[scenario] {SCEN} | OUTPUT_DIR={OUTPUT_DIR}")
 
     # Initialize output manager (CLI flag > environment variable > default 'full')
-    output_mode = args.output_mode or os.environ.get("FLOODABM_OUTPUT_MODE", "full")
+    output_mode = args.output_mode or os.environ.get(
+        "FLOODABM_OUTPUT_MODE", "summary" if fixed_point else "full"
+    )
+    save_fixed_detail = not fixed_point or output_mode == "full"
     output_mgr = SAOutputManager(mode=output_mode, output_dir=OUTPUT_DIR)
     if output_mode != "full":
         print(f"[info] Output mode: {output_mode} (storage optimization enabled)")
@@ -755,6 +759,7 @@ def run_single_scenario(
     # =========================================================================
     # Each year: vulnerability → finance → decisions → TP update → state advance
     tp_rows: list[dict] = []  # Collect TP trajectory data
+    action_panel_rows: list[dict[str, int]] = []
     flood_rows: list[dict] = []
     INIT_FI_COL = "has_FI"
     dec_prev = STATE[["i"]].copy() if "i" in STATE.columns else STATE.reset_index()[["index"]].rename(columns={"index": "i"})
@@ -773,7 +778,7 @@ def run_single_scenario(
         STATE_V["tract_geoid"] = STATE_V["tract_geoid"].astype(str)
         STATE_V.insert(1, "year", y)
         STATES_DIR.mkdir(parents=True, exist_ok=True)
-        if output_mgr.should_save('state_csvs'):
+        if save_fixed_detail and output_mgr.should_save('state_csvs'):
             STATE_V.to_csv(STATES_DIR / f"state_for_vuln_{y}.csv", index=False, encoding="utf-8-sig")
 
         # -----------------------------------------------------------------------
@@ -828,7 +833,7 @@ def run_single_scenario(
             tract_col="tract_geoid",
             modules_root=ROOT / "modules",
             output_dir=FIN_DIR,
-            save_csv=output_mgr.should_save('finance_households'),
+            save_csv=save_fixed_detail and output_mgr.should_save('finance_households'),
             compact_output=(output_mode != 'full'),
             premium={**_premium_for_state_df(STATE_V),
                      "contents_share_owner": OWNER_CONTENTS_RATIO,
@@ -837,6 +842,7 @@ def run_single_scenario(
             owner_insures_both=OWNER_INSURES_BOTH,
             ffe_ft=FFE_FT,
             fixed_point=exposure is not None,
+            save_tract_csv=False,
         )
 
         # Maintain ordering
@@ -848,20 +854,14 @@ def run_single_scenario(
             y, TRACTS, ratio_raw, ratio_used, dmap, _THR_OWNER, _THR_RENTER, DEPTH_THRESHOLD_M
         ))
 
-        # Tract-level finance CSV must be written in BOTH baseline and worst:
-        # initial insurance holders still receive payouts in the worst (no-action)
-        # scenario, so their finance outputs are meaningful for adaptation-vs-no-adapt
-        # comparisons (e.g. Fig 4 cumulative loss).
-        if NO_ACTION:
-            FIN_TRACT.to_csv(FIN_DIR / f"finance_tract_{y}.csv",
-                              index=False, encoding="utf-8-sig")
+        FIN_TRACT.to_csv(FIN_DIR / f"finance_tract_{y}.csv", index=False, encoding="utf-8-sig")
 
         if not NO_ACTION:
             # -------------------------------------------------------------------
             # STEP 7.6: Run agent decision model (BASELINE MODE ONLY)
             # Uses Bayesian predictors to determine actions, updates TP
             # -------------------------------------------------------------------
-            from modules.actions.pipeline import run_one_year_mgmix_fast
+            from modules.actions.pipeline import run_household_decisions_for_year
             # Decision RNG only; flood-depth sampling uses the fixed depth seed above.
             _year_seed = (
                 DECISION_SEED
@@ -877,7 +877,7 @@ def run_single_scenario(
                     apply_rl=APPLY_RL, apply_bp=APPLY_BP,
                 )
             transition_args = {} if transition is None else {"transition": transition}
-            dec, STATE_NEXT_NO_EH, CHG = run_one_year_mgmix_fast(
+            dec, STATE_NEXT_NO_EH, CHG = run_household_decisions_for_year(
                 year=y, state=STATE if exposure is None else STATE_V.drop(columns="year"),
                 predictor_owner=predictor_owner, predictor_renter=predictor_renter,
                 params_owner=PARAMS_OWNER, params_renter=PARAMS_RENTER, tp_cfg=TP_CFG,
@@ -910,10 +910,11 @@ def run_single_scenario(
                 f"[year {y}] Households: {len(STATE):,} | Flooded tracts: {sum(v>0.0 for v in ratio_used.values()):,} | "
                 f"Decisions: {len(dec):,} | Finance (hh): {len(FIN_HH2):,} | Finance (tract): {len(FIN_TRACT):,}"
             )
-            FIN_TRACT.to_csv(FIN_DIR / f"finance_tract_{y}.csv", index=False, encoding="utf-8-sig")
+            if fixed_point:
+                action_panel_rows.append(fixed_action_panel_row(y, dec, STATE_NEXT_NO_EH, active=STATE))
 
-            # Save decisions & update dec_prev
-            dec_prev = save_decisions_and_update_prev(dec, STATE, y, DEC_DIR)
+            # Update next-year insurance even when household files are omitted.
+            dec_prev = save_decisions_and_update_prev(dec, STATE, y, DEC_DIR, save_detail=save_fixed_detail)
 
             # Per-tract action shares & EH coverage
             save_action_shares(dec, STATE_NEXT_NO_EH, y, DEC_DIR)
@@ -940,38 +941,60 @@ def run_single_scenario(
             STATE = advance_state_for_next_year(STATE, STATE_NEXT_NO_EH, y)
 
             # Save next-year state snapshot
-            if output_mgr.should_save('state_next_csvs'):
+            if save_fixed_detail and output_mgr.should_save('state_next_csvs'):
                 save_next_year_state(STATE, y, dec_prev, STATES_DIR)
         else:
             # NO_ACTION mode
             print(f"[year {y}] NO_ACTION mode — decisions/TP skipped, finance gating off")
-            dec_prev = handle_no_action_year(STATE, y, DEC_DIR, tp_rows, None)
+            dec_prev = handle_no_action_year(STATE, y, DEC_DIR, tp_rows, None, save_detail=save_fixed_detail)
+            if fixed_point:
+                action_panel_rows.append(fixed_action_panel_row(y, None, STATE, active=STATE))
 
-            STATE_OUT = STATE.copy()
-            STATE_OUT["tract_geoid"] = STATE_OUT["tract_geoid"].astype(str)
-            STATE_OUT.insert(1, "year", y + 1)
-            STATE_OUT = finalize_has_fi(STATE_OUT, dec_prev=dec_prev, sticky=False)
-            if output_mgr.should_save('state_next_csvs'):
+            if save_fixed_detail and output_mgr.should_save('state_next_csvs'):
+                STATE_OUT = STATE.copy()
+                STATE_OUT["tract_geoid"] = STATE_OUT["tract_geoid"].astype(str)
+                STATE_OUT.insert(1, "year", y + 1)
+                STATE_OUT = finalize_has_fi(STATE_OUT, dec_prev=dec_prev, sticky=False)
                 STATE_OUT.to_csv(STATES_DIR / f"state_next_{y+1}.csv", index=False, encoding="utf-8-sig")
 
     # =========================================================================
     # SECTION 8: POST-SIMULATION FINALIZATION
     # =========================================================================
     # Always save TP trajectory and flood trigger data (needed for SA)
-    tp_traj = pd.DataFrame(tp_rows)
-    if output_mgr.should_save('tp_trajectory'):
+    tp_columns = ["year", "tract_geoid", "TP_owner", "TP_renter", "phase"]
+    tp_traj = pd.DataFrame(tp_rows, columns=tp_columns if fixed_point else None)
+    if fixed_point and action_panel_rows:
+        pd.DataFrame(action_panel_rows).to_csv(DEC_DIR / "action_panel_counts.csv", index=False)
+    if fixed_point or output_mgr.should_save('tp_trajectory'):
         tp_traj.to_csv(OUTPUT_DIR / "tp_traj.csv", index=False, encoding="utf-8-sig")
         pd.DataFrame(flood_rows).to_csv(OUTPUT_DIR / "flood_years_by_tract.csv", index=False, encoding="utf-8-sig")
 
     # Aggregate results across years and generate visualization plots
     ENABLE_PLOTS_CFG = bool(CFG.get("output", {}).get("enable_plots", True))
-    if ENABLE_PLOTS_CFG and not getattr(args, "no_plots", False):
-        finalize_and_plot(YEARS, OUTPUT_DIR, FIN_DIR, DEC_DIR, VIS_DIR, CFG, OUT_ROOT, args, tp_rows, flood_rows, output_mgr)
+    render_plots = ENABLE_PLOTS_CFG and not args.no_plots
+    if fixed_point or render_plots:
+        finalize_and_plot(
+            YEARS, OUTPUT_DIR, FIN_DIR, DEC_DIR, VIS_DIR, CFG, OUT_ROOT, args, tp_rows, flood_rows,
+            output_mgr, render_plots=render_plots, export_excel=save_fixed_detail, save_tp=not fixed_point,
+        )
     else:
         print("[info] plotting skipped (enable_plots YAML=", ENABLE_PLOTS_CFG, ", --no-plots=", getattr(args, 'no_plots', False), ")")
     
-    # Save output manager summary report
-    output_mgr.create_summary_report(OUTPUT_DIR / "output_summary.json")
+    if fixed_point:
+        output_files = {str(path.relative_to(OUTPUT_DIR)): path.stat().st_size
+                        for path in OUTPUT_DIR.rglob("*") if path.is_file()}
+        total_bytes = sum(output_files.values())
+        report = {
+            "mode": output_mode, "household_diagnostics": save_fixed_detail,
+            "file_count_excluding_report": len(output_files),
+            "bytes_excluding_report": total_bytes,
+        }
+        (OUTPUT_DIR / "output_summary.json").write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8",
+        )
+        print(f"[output] {len(output_files):,} files, {total_bytes:,} bytes before summary")
+    else:
+        output_mgr.create_summary_report(OUTPUT_DIR / "output_summary.json")
     
     return OUTPUT_DIR, OUT_ROOT, VIS_DIR, args, CFG
 

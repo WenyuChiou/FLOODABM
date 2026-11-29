@@ -43,6 +43,7 @@ def run_finance_for_year(
     owner_insures_both: bool = False,
     ffe_ft: float = 0.5,
     fixed_point: bool = False,
+    save_tract_csv: bool = True,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Apply insurance financials for a single simulation year.
@@ -52,7 +53,16 @@ def run_finance_for_year(
         compact_output: If True, drop redundant columns (e.g. *_usd) to save space
         ...
     """
-    df = state_event.copy()
+    if fixed_point and not save_csv:
+        finance_cols = {
+            "i", "group", "identity", tract_col, "has_FI", "event_depth_m",
+            "rcv_kUSD", "contents_kUSD", "gross_structure_loss_kUSD", "gross_contents_loss_kUSD",
+            "limit_structure_kUSD", "deductible_structure_kUSD", "limit_contents_kUSD",
+            "deductible_contents_kUSD",
+        }
+        df = state_event.loc[:, state_event.columns.isin(finance_cols)].copy()
+    else:
+        df = state_event.copy()
 
     # ---- Column and type normalization ----
     if "group" in df.columns and "identity" not in df.columns:
@@ -202,6 +212,7 @@ def run_finance_for_year(
             out_hh = out_hh.drop(columns=[c for c in cols_to_drop if c in out_hh.columns])
 
         out_hh.to_csv(output_dir / f"finance_households_{year}.csv", index=False, encoding="utf-8-sig")
-        FIN_TRACT.to_csv(output_dir / f"finance_tract_{year}.csv", index=False, encoding="utf-8-sig")
+        if save_tract_csv:
+            FIN_TRACT.to_csv(output_dir / f"finance_tract_{year}.csv", index=False, encoding="utf-8-sig")
 
     return FIN_HH, FIN_TRACT

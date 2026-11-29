@@ -28,6 +28,10 @@ def finalize_and_plot(
     tp_rows: list[dict],
     flood_rows: list[dict],
     output_mgr: SAOutputManager = None,
+    *,
+    render_plots: bool = True,
+    export_excel: bool = True,
+    save_tp: bool = True,
 ) -> None:
     """
     Aggregate per-year outputs and generate plots.
@@ -60,7 +64,7 @@ def finalize_and_plot(
         buf = []
         for p in parts:
             try:
-                df = pd.read_csv(p)
+                df = pd.read_csv(p, dtype={"tract_geoid": str})
                 df["year"] = pd.to_numeric(df.get("year"), errors="coerce").astype("Int64")
                 df["tract_geoid"] = df["tract_geoid"].astype(str)
                 df["damage_usd"] = pd.to_numeric(df["damage_usd"], errors="coerce").fillna(0.0)
@@ -88,9 +92,10 @@ def finalize_and_plot(
         for y in years:
             p = fin_dir / f"finance_tract_{y}.csv"
             if p.exists():
-                tdf = pd.read_csv(p)
+                tdf = pd.read_csv(p, dtype={"tract_geoid": str})
                 tdf.insert(1, "year", y)
-                tract_all.append(tdf)
+                if not tdf.empty:
+                    tract_all.append(tdf)
         if tract_all and output_mgr.should_save('finance_tract_all_years'):
             pd.concat(tract_all, ignore_index=True).to_csv(
                 fin_dir / "finance_tract_all_years.csv", index=False, encoding="utf-8-sig"
@@ -104,7 +109,9 @@ def finalize_and_plot(
         for y in years:
             p = dec_dir / f"action_share_owner_renter_tract_{y}.csv"
             if p.exists():
-                all_split.append(pd.read_csv(p))
+                split = pd.read_csv(p, dtype={"tract_geoid": str})
+                if not split.empty:
+                    all_split.append(split)
         if all_split and output_mgr.should_save('action_share_all_years'):
             pd.concat(all_split, ignore_index=True).to_csv(
                 dec_dir / "action_share_owner_renter_tract_all_years.csv", index=False, encoding="utf-8-sig"
@@ -114,10 +121,13 @@ def finalize_and_plot(
     
     # === Save TP trajectory ===
     tp_traj = pd.DataFrame(tp_rows)
-    if output_mgr.should_save('tp_trajectory'):
+    if save_tp and output_mgr.should_save('tp_trajectory'):
         tp_traj.to_csv(output_dir / "tp_traj.csv", index=False, encoding="utf-8-sig")
         pd.DataFrame(flood_rows).to_csv(output_dir / "flood_years_by_tract.csv", index=False, encoding="utf-8-sig")
     
+    if not render_plots:
+        return
+
     # === Generate plots ===
     from utils.plots import plot_all_outputs
     plot_all_outputs(tp_traj, fin_dir, vis_dir)
@@ -153,12 +163,13 @@ def finalize_and_plot(
             print("[warn] spatial export failed:", e)
     
     # === Export Excel files ===
-    try:
-        from utils.excel_output import export_all_excel
-        export_all_excel(output_dir)
-        print("[OK] Excel exports saved to:", output_dir / "excel")
-    except Exception as e:
-        print("[warn] Excel export failed:", e)
+    if export_excel:
+        try:
+            from utils.excel_output import export_all_excel
+            export_all_excel(output_dir)
+            print("[OK] Excel exports saved to:", output_dir / "excel")
+        except Exception as e:
+            print("[warn] Excel export failed:", e)
     
     print("[OK] Runner finished with centralized plotting under 'visualization'.")
     print("[OK] All done.")

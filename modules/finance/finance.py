@@ -53,6 +53,10 @@ from typing import Dict, Optional, Any, List, Tuple
 
 import numpy as np
 import pandas as pd
+
+from .core import _safe_series
+from .core import _payout
+from .aggregation import detect_tract_column
 import sys
 
 __all__ = ["apply_financials", "aggregate_by_tract", "detect_tract_column"]
@@ -66,15 +70,8 @@ def _import_vuln(modules_root: Path):
     from vulnerability import Vulnerability  # type: ignore
     return Vulnerability
 
-def _safe_series(df: pd.DataFrame, name: str, default: float) -> pd.Series:
-    if name in df.columns:
-        return pd.to_numeric(df[name], errors="coerce").astype(float)
-    return pd.Series([np.nan] * len(df), index=df.index, dtype=float)
 
 
-def _payout(gross: pd.Series, limit_: pd.Series, ded: pd.Series) -> pd.Series:
-    base = (gross - ded).clip(lower=0.0)
-    return np.minimum(base, limit_)
 
 
 def _apply_policy_fills(
@@ -679,15 +676,6 @@ def apply_financials(
     return out
 
 
-def detect_tract_column(df: pd.DataFrame) -> Optional[str]:
-    for cand in ["CensusTract", "tract_geoid", "tract_geoid10", "GEOID", "geoid"]:
-        if cand in df.columns:
-            return cand
-    # try to detect GEOID-like if only one candidate exists
-    for c in df.columns:
-        if "tract" in c.lower() or "geoid" in c.lower():
-            return c
-    return None
 
 
 # =========================================

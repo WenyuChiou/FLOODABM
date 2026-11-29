@@ -1129,22 +1129,32 @@ def _load_finance_tract_years(fin_dir: Path) -> list[pd.DataFrame]:
     out = []
     for f in files:
         try:
-            df = pd.read_csv(f)
-            # Extract year from filename or column
-            if "year" in df.columns:
-                y_vals = pd.to_numeric(df["year"], errors="coerce").dropna().unique()
-                if len(y_vals) == 1:
-                    df["__year"] = int(y_vals[0])
-            if "__year" not in df.columns:
-                import re
-                m = re.search(r"(20\d{2})", f.stem)
-                if m:
-                    df["__year"] = int(m.group(1))
-            if "__year" in df.columns:
-                out.append(df)
+            year = int(f.stem.rsplit("_", 1)[1])
+            df = pd.read_csv(f, dtype={"tract_geoid": str})
+            if "year" in df and not df.empty:
+                stated = pd.to_numeric(df["year"], errors="raise")
+                if not stated.eq(year).all():
+                    continue
+            df["__year"] = year
+            df.attrs["year"] = year
+            out.append(df)
         except Exception:
             continue
     return out
+
+
+def _has_readable_finance_csv(fin_dir: Path, pattern: str, *, exclude_all_years: bool = False) -> bool:
+    """Probe finance availability without loading detailed household rows."""
+    files = sorted(Path(fin_dir).glob(pattern))
+    if exclude_all_years:
+        files = [path for path in files if "all_years" not in path.stem.lower()]
+    for path in files:
+        try:
+            if len(pd.read_csv(path, nrows=0).columns):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def _load_finance_data_with_fallback(fin_dir: Path) -> tuple[list[pd.DataFrame], str]:
@@ -1335,6 +1345,47 @@ def plot_fin_stacked_owner_renter_separate(
 
 
 
+def _finance_metric_rows(
+    fin_dir: Path, drop_years: tuple[int, ...], fields: dict,
+) -> pd.DataFrame:
+    """Return plotting sums and household weights from detailed or tract data."""
+    tables, source = _load_finance_data_with_fallback(fin_dir)
+    rows = []
+    for frame in tables:
+        if frame.empty or "__year" not in frame:
+            continue
+        year = int(frame["__year"].iloc[0])
+        if year in drop_years:
+            continue
+        if source == "household":
+            id_col = next((c for c in frame if c.lower() in {"group", "identity"}), None)
+            if id_col is None:
+                continue
+            tract_col = next((c for c in ("tract_geoid", "tract", "GEOID", "geoid") if c in frame), None)
+            rows.append(pd.DataFrame({
+                "year": year, "identity": _find_identity(frame[id_col]),
+                "tract": frame[tract_col] if tract_col else "unknown",
+                "n_households": 1,
+                **{f"{name}_usd": func(frame) for name, func in fields.items()},
+            }))
+        else:
+            for group in ("owner", "renter"):
+                count = f"{group}_households"
+                sums = {f"{name}_usd": f"{group}_{name}_total_usd" for name in fields}
+                if not {count, "tract_geoid", *sums.values()}.issubset(frame.columns):
+                    continue
+                use = frame.loc[frame[count] > 0]
+                rows.append(pd.DataFrame({
+                    "year": year, "identity": group, "tract": use["tract_geoid"],
+                    "n_households": use[count],
+                    **{field: use[col] for field, col in sums.items()},
+                }))
+    if not rows:
+        return pd.DataFrame()
+    values = pd.concat(rows, ignore_index=True)
+    return values.loc[values["identity"].isin(["owner", "renter"])]
+
+
 def plot_fin_cost_owner_renter(
     fin_dir: Path,
     fig_root: Path,
@@ -1350,52 +1401,17 @@ def plot_fin_cost_owner_renter(
     """
     from scipy import stats
     
-    tables = _load_finance_household_years(fin_dir)
-    if not tables:
+    hh = _finance_metric_rows(
+        fin_dir, drop_years, {"premium": _premium_total_usd, "oop": _oop_total_usd},
+    )
+    if hh.empty:
         return
-
-    # --------- 蒐集 Premium / OOP（總額 + 戶數）---------
-    rows = []
-    for df in tables:
-        if "__year" not in df.columns:
-            continue
-        y = int(df["__year"].iloc[0])
-        if y in set(drop_years):
-            continue
-
-        # 身分欄（容錯）
-        if df.columns.str.lower().isin(["group", "identity"]).any():
-            idcol = df.columns[df.columns.str.lower().isin(["group", "identity"])][0]
-            ident = _find_identity(df[idcol])
-        else:
-            ident = pd.Series(["unknown"] * len(df))
-        
-        # 加入 tract_geoid 以計算跨 tract 的 CI
-        tract_col = None
-        for c in ["tract_geoid", "tract", "GEOID", "geoid"]:
-            if c in df.columns:
-                tract_col = c
-                break
-
-        rows.append(pd.DataFrame({
-            "year": y,
-            "identity": ident,
-            "tract": df[tract_col] if tract_col else "unknown",
-            "premium_usd": _premium_total_usd(df),
-            "oop_usd":     _oop_total_usd(df),
-        }))
-
-    if not rows:
-        return
-
-    hh = pd.concat(rows, ignore_index=True)
-    hh = hh[hh["identity"].isin(["owner", "renter"])]
 
     # 年×身分：總額（給 OOP rate 用）
     tot = (hh.groupby(["year", "identity"], as_index=False)[["premium_usd", "oop_usd"]].sum())
 
     # 年×身分：每戶平均（左軸柱用）
-    cnt = (hh.groupby(["year", "identity"]).size().rename("n_households").reset_index())
+    cnt = (hh.groupby(["year", "identity"])["n_households"].sum().reset_index())
     grp = tot.merge(cnt, on=["year", "identity"], how="left")
     for c in ["premium_usd", "oop_usd"]:
         grp[c] = np.where(grp["n_households"] > 0, grp[c] / grp["n_households"], 0.0)
@@ -1442,7 +1458,7 @@ def plot_fin_cost_owner_renter(
                     mean_val = np.mean(values)
                     ci = (ci_high - ci_low) / 2
                     # Normalize by average household count per tract
-                    avg_hh_per_tract = len(year_data) / len(tract_sums) if len(tract_sums) > 0 else 1
+                    avg_hh_per_tract = year_data["n_households"].sum() / len(tract_sums) if len(tract_sums) > 0 else 1
                     ci_list.append(ci / max(avg_hh_per_tract, 1))
                 else:
                     ci_list.append(0)
@@ -1572,42 +1588,13 @@ def plot_payout_owner_renter(
     """
     from scipy import stats
     
-    tables = _load_finance_household_years(fin_dir)
-    if not tables: return
-
-    rows = []
-    for df in tables:
-        if "__year" not in df.columns: continue
-        y = int(df["__year"].iloc[0])
-        if y in set(drop_years): continue
-
-        if df.columns.str.lower().isin(["group","identity"]).any():
-            idcol = df.columns[df.columns.str.lower().isin(["group","identity"])][0]
-            ident = _find_identity(df[idcol])
-        else:
-            ident = pd.Series(["unknown"] * len(df))
-        
-        # 加入 tract_geoid 以計算跨 tract 的 CI
-        tract_col = None
-        for c in ["tract_geoid", "tract", "GEOID", "geoid"]:
-            if c in df.columns:
-                tract_col = c
-                break
-
-        rows.append(pd.DataFrame({
-            "year": y,
-            "identity": ident,
-            "tract": df[tract_col] if tract_col else "unknown",
-            "payout_usd": _payout_total_usd(df),
-        }))
-
-    if not rows: return
-    hh  = pd.concat(rows, ignore_index=True)
-    hh  = hh[hh["identity"].isin(["owner","renter"])]
+    hh = _finance_metric_rows(fin_dir, drop_years, {"payout": _payout_total_usd})
+    if hh.empty:
+        return
 
     # 年×身分：總 payout 與每戶平均
     tot = (hh.groupby(["year","identity"], as_index=False)[["payout_usd"]].sum())
-    cnt = (hh.groupby(["year","identity"]).size().rename("n_households").reset_index())
+    cnt = (hh.groupby(["year","identity"])["n_households"].sum().reset_index())
     grp = tot.merge(cnt, on=["year","identity"], how="left")
     grp["payout_avg"] = np.where(grp["n_households"]>0, grp["payout_usd"]/grp["n_households"], 0.0)
 
@@ -1652,7 +1639,7 @@ def plot_payout_owner_renter(
                     ci_high = np.percentile(boot_means, 97.5)
                     ci = (ci_high - ci_low) / 2
                     # Normalize by average household count per tract
-                    avg_hh_per_tract = len(year_data) / len(tract_sums) if len(tract_sums) > 0 else 1
+                    avg_hh_per_tract = year_data["n_households"].sum() / len(tract_sums) if len(tract_sums) > 0 else 1
                     ci_list.append(ci / max(avg_hh_per_tract, 1))
                 else:
                     ci_list.append(0)
@@ -2078,7 +2065,7 @@ def plot_action_shares_owner_renter_separate_panels(
     from matplotlib.lines import Line2D
 
     # ---------- 逐年檔（箱型圖來源） ----------
-    files = sorted(decisions_dir.glob("action_share_owner_renter_tract_*.csv"))
+    files = sorted(decisions_dir.glob("action_share_owner_renter_tract_[0-9][0-9][0-9][0-9].csv"))
     if not files:
         return
 
@@ -2171,8 +2158,8 @@ def plot_action_shares_owner_renter_separate_panels(
         group = "owner" if key.startswith("owner_") else "renter"
         act   = key.split("_", 1)[1]  # FI/BP/DN/RL
 
-        den_col = _first_col(d, [f"{group}_count", f"n_{group}", f"{group}_n", f"{group}_size", f"{group}s"])
-        num_col = _first_col(d, [f"{group}_count_{act}", f"n_{group}_{act}", f"{act}_{group}_n",
+        den_col = _first_col(d, [f"{group}_N_total", f"{group}_count", f"n_{group}", f"{group}_n", f"{group}_size", f"{group}s"])
+        num_col = _first_col(d, [f"{group}_n_{act}", f"{group}_count_{act}", f"n_{group}_{act}", f"{act}_{group}_n",
                                  f"{act}_count_{group}", f"{group}_{act}_count"])
         share_col = _first_col(d, [f"{group}_share_{act}"])
 
@@ -2398,7 +2385,7 @@ def plot_action_counts_stacked_from_split(
     from matplotlib.patches import Patch
     from matplotlib.lines import Line2D
 
-    files = sorted(decisions_dir.glob("action_share_owner_renter_tract_*.csv"))
+    files = sorted(decisions_dir.glob("action_share_owner_renter_tract_[0-9][0-9][0-9][0-9].csv"))
     if not files: 
         print("[stacked] No input files under", decisions_dir); 
         return
@@ -2559,7 +2546,8 @@ def plot_action_panels_share_and_counts(
 ) -> None:
     """
     Plots action shares with cumulative status tracking for Owners.
-    Source: decisions/decisions_mgmix_Y.csv (household-level).
+    Source: compact decisions/action_panel_counts.csv when present, otherwise
+    decisions/decisions_mgmix_Y.csv (household-level).
     
     Logic:
       - Tracks unique Owner IDs to maintain 'Ever Elevated' status (set_EH) and 'Cumulative Buyouts' (BP).
@@ -2576,10 +2564,187 @@ def plot_action_panels_share_and_counts(
     import matplotlib.ticker as mtick
     from matplotlib.patches import Patch
 
+    compact_path = Path(decisions_dir) / "action_panel_counts.csv"
+    compact_columns = [
+        "year",
+        "owner_n", "owner_both", "owner_eh", "owner_fi", "owner_bp", "owner_dn",
+        "renter_n", "renter_fi", "renter_rl", "renter_dn",
+    ]
+    if compact_path.exists():
+        compact = pd.read_csv(compact_path)
+        if list(compact.columns) != compact_columns:
+            raise ValueError(
+                "action_panel_counts.csv must have exactly these columns: "
+                + ", ".join(compact_columns)
+            )
+        if compact.empty:
+            raise ValueError("action_panel_counts.csv must contain at least one row")
+        numeric = compact.apply(pd.to_numeric, errors="coerce")
+        invalid = numeric.isna() | ~np.isfinite(numeric) | (numeric < 0) | (numeric % 1 != 0)
+        if invalid.any(axis=None):
+            bad = invalid.index[invalid.any(axis=1)].tolist()[:5]
+            raise ValueError(f"action_panel_counts.csv has invalid count rows: {bad}")
+        compact = numeric.astype("int64")
+        if compact["year"].duplicated().any():
+            raise ValueError("action_panel_counts.csv must contain one row per year")
+        owner_stage = compact[
+            ["owner_both", "owner_eh", "owner_fi", "owner_bp", "owner_dn"]
+        ].sum(axis=1)
+        renter_stage = compact[["renter_fi", "renter_rl", "renter_dn"]].sum(axis=1)
+        inconsistent = owner_stage.ne(compact["owner_n"]) | renter_stage.ne(compact["renter_n"])
+        if inconsistent.any():
+            bad_years = compact.loc[inconsistent, "year"].tolist()[:5]
+            raise ValueError(
+                "action_panel_counts.csv stage counts do not match group totals for years: "
+                f"{bad_years}"
+            )
+        compact = compact.loc[~compact["year"].isin(set(int(y) for y in drop_years))]
+        compact = compact.sort_values("year", kind="stable").reset_index(drop=True)
+        if compact.empty:
+            print("[panels] No years left after dropping", drop_years)
+            return
+        years = compact["year"].tolist()
+        df_own = compact.rename(columns={
+            "owner_both": "Both (EH+FI)", "owner_eh": "EH", "owner_fi": "FI",
+            "owner_bp": "BP", "owner_dn": "DN",
+        })[["year", "Both (EH+FI)", "EH", "FI", "BP", "DN"]]
+        df_rent = compact.rename(columns={
+            "renter_fi": "FI", "renter_rl": "RL", "renter_dn": "DN", "renter_n": "N",
+        })[["year", "FI", "RL", "DN", "N"]]
+    else:
+        df_own, df_rent, years = _load_action_panel_household_counts(
+            Path(decisions_dir), drop_years
+        )
+        if not years:
+            return
+
+    # Debug output is identical for compact and household inputs.
+    debug_dir = fig_root / "decisions"
+    debug_dir.mkdir(parents=True, exist_ok=True)
+    df_own.to_csv(debug_dir / "_debug_action_shares_owners_cumulative.csv", index=False)
+
+    # ---- Plotting ----
+    C = {
+        "Both (EH+FI)": "#4f46e5", "EH": "#059669", "FI": "#60a5fa",
+        "BP": "#f59e0b", "DN": "#9ca3af", "RL": "#dc2626"
+    }
+
+    if show_counts:
+        fig, axes = plt.subplots(2, 2, figsize=(11, 10), constrained_layout=True, sharex=True)
+        ax11, ax12 = axes[0]; ax21, ax22 = axes[1]
+        out_suffix = ""
+    else:
+        fig, (ax11, ax12) = plt.subplots(2, 1, figsize=(11, 10), constrained_layout=True, sharex=True)
+        ax21 = ax22 = None
+        out_suffix = "_share_only"
+
+    def _panel_label(ax, text):
+        ax.text(-0.08, 1.05, text, transform=ax.transAxes, fontsize=16, fontweight="bold", ha="left", va="bottom")
+
+    def _shade_year_bars(ax, years, severe_years, half_width=0.48, color="#93c5fd", alpha=0.15):
+        sev = set(int(v) for v in severe_years)
+        for i, y in enumerate(years):
+            if int(y) in sev:
+                ax.axvspan(i - half_width, i + half_width, color=color, alpha=alpha, zorder=0)
+
+    x = list(range(len(years)))
+
+    # Helper to stack bars
+    def _draw_stacked(ax, stats_df, acts, is_share=False, total_n=None):
+        bottom = np.zeros(len(stats_df))
+
+        # Calculate totals for share normalization
+        if is_share:
+            if total_n is None:
+                totals = stats_df[list(acts)].sum(axis=1).values
+            else:
+                totals = np.full(len(stats_df), total_n)
+
+        for a in acts:
+            if a not in stats_df.columns: continue
+            vals = stats_df[a].values
+
+            if is_share:
+                heights = np.divide(vals, totals, out=np.zeros_like(totals, dtype=float), where=totals!=0)
+            else:
+                heights = vals
+
+            label = a
+            color = C.get(a, "#9ca3af")
+
+            ax.bar(x, heights, bottom=bottom, width=0.75, color=color,
+                   edgecolor="white", linewidth=0.5, alpha=0.9, label=label)
+            bottom += heights
+
+        if is_share:
+            ax.set_ylabel("Cumulative Behavior Composition (%)", fontsize=14)
+            ax.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1.0, decimals=0))
+            ax.set_ylim(0, 1.0)
+        else:
+            ax.set_ylabel("Number of Households", fontsize=14)
+
+        ax.set_xticks([i for i in x if years[i] % 2 == 0])
+        ax.set_xticklabels([str(years[i]) for i in x if years[i] % 2 == 0], fontsize=12)
+        ax.grid(True, axis="y", linestyle="--", alpha=0.2)
+
+    _draw_stacked(ax11, df_own, owner_actions, is_share=True)
+    ax11.set_title("Homeowner", fontsize=16, pad=12, fontweight="bold")
+    _panel_label(ax11, "(a)")
+    _shade_year_bars(ax11, years, severe_years)
+
+    _draw_stacked(ax12, df_rent, renter_actions, is_share=True)
+    ax12.set_title("Renter", fontsize=16, pad=12, fontweight="bold")
+    _panel_label(ax12, "(b)")
+    _shade_year_bars(ax12, years, severe_years)
+
+    if show_counts:
+        _draw_stacked(ax21, df_own, owner_actions, is_share=False)
+        ax21.set_title("Homeowner Householders (Counts)", fontsize=15, pad=10)
+        _panel_label(ax21, "(c)")
+        _shade_year_bars(ax21, years, severe_years, alpha=0.25)
+
+        _draw_stacked(ax22, df_rent, renter_actions, is_share=False)
+        ax22.set_title("Renter Householders (Counts)", fontsize=15, pad=10)
+        _panel_label(ax22, "(d)")
+        _shade_year_bars(ax22, years, severe_years, alpha=0.25)
+        ax21.set_xlabel("Simulation Year", fontsize=15, fontweight="bold", labelpad=12)
+        ax22.set_xlabel("Simulation Year", fontsize=15, fontweight="bold", labelpad=12)
+    else:
+        ax12.set_xlabel("Simulation Year", fontsize=15, fontweight="bold", labelpad=12)
+
+    all_h, all_l = [], []
+    seen = set()
+    for ax in [ax11, ax12]:
+        h, l = ax.get_legend_handles_labels()
+        for hi, li in zip(h, l):
+            if li not in seen:
+                seen.add(li)
+                all_h.append(hi)
+                all_l.append(li)
+
+    sev_handle = Patch(facecolor="#93c5fd", edgecolor="none", alpha=0.3, label="Severe flood year")
+    all_h.append(sev_handle)
+    all_l.append("Severe flood year")
+
+    ax12.legend(handles=all_h, labels=all_l, loc='upper center',
+               frameon=True, facecolor='white', edgecolor='black',
+               framealpha=1.0, ncol=3, fontsize=14)
+
+    out_dir = Path(fig_root) / "decisions"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"action_panels_share_and_counts{out_suffix}.png"
+    fig.savefig(out_path, bbox_inches="tight", dpi=dpi)
+    plt.close(fig)
+
+
+def _load_action_panel_household_counts(
+    decisions_dir: Path, drop_years: tuple[int, ...]
+) -> tuple[pd.DataFrame, pd.DataFrame, list[int]]:
+    """Retain the legacy household-row aggregation for full-output runs."""
     # 1. Identify all years
     files = sorted(decisions_dir.glob("decisions_mgmix_*.csv"))
     if not files:
-        print("[panels] No decisions_mgmix files found."); return
+        return pd.DataFrame(), pd.DataFrame(), []
 
     # Parse years
     years = []
@@ -2592,7 +2757,8 @@ def plot_action_panels_share_and_counts(
                 file_map[y] = f
         except: pass
     years.sort()
-    if not years: return
+    if not years:
+        return pd.DataFrame(), pd.DataFrame(), []
 
     # 2. Track Cumulative States
     # We need a stable baseline N from 2011
@@ -2713,140 +2879,7 @@ def plot_action_panels_share_and_counts(
     df_own = pd.DataFrame(owner_stats)
     df_rent = pd.DataFrame(renter_stats)
     
-    # Debug output
-    debug_dir = fig_root / "decisions"
-    debug_dir.mkdir(parents=True, exist_ok=True)
-    df_own.to_csv(debug_dir / "_debug_action_shares_owners_cumulative.csv", index=False)
-    
-    # ---- Plotting ----
-    C = {
-        "Both (EH+FI)": "#4f46e5", "EH": "#059669", "FI": "#60a5fa", 
-        "BP": "#f59e0b", "DN": "#9ca3af", "RL": "#dc2626"
-    }
-
-    if show_counts:
-        fig, axes = plt.subplots(2, 2, figsize=(11, 10), constrained_layout=True, sharex=True)
-        ax11, ax12 = axes[0]; ax21, ax22 = axes[1]
-        out_suffix = ""
-    else:
-        fig, (ax11, ax12) = plt.subplots(2, 1, figsize=(11, 10), constrained_layout=True, sharex=True)
-        ax21 = ax22 = None
-        out_suffix = "_share_only"
-
-    def _panel_label(ax, text):
-        ax.text(-0.08, 1.05, text, transform=ax.transAxes, fontsize=16, fontweight="bold", ha="left", va="bottom")
-
-    def _shade_year_bars(ax, years, severe_years, half_width=0.48, color="#93c5fd", alpha=0.15):
-        sev = set(int(v) for v in severe_years)
-        for i, y in enumerate(years):
-            if int(y) in sev:
-                ax.axvspan(i - half_width, i + half_width, color=color, alpha=alpha, zorder=0)
-    
-    x = list(range(len(years)))
-    x_ticks = [str(y) for y in years]
-    
-    # Helper to stack bars
-    def _draw_stacked(ax, stats_df, acts, is_share=False, total_n=None):
-        bottom = np.zeros(len(stats_df))
-        
-        # Calculate totals for share normalization
-        if is_share:
-            if total_n is None:
-                # Sum of specified actions row-wise
-                # For Owners, we forced sum to BASELINE_OWNER_N via DN, so row sum is constant.
-                totals = stats_df[list(acts)].sum(axis=1).values
-            else:
-                totals = np.full(len(stats_df), total_n)
-        
-        for a in acts:
-            if a not in stats_df.columns: continue
-            vals = stats_df[a].values
-            
-            if is_share:
-                # Avoid div by zero
-                heights = np.divide(vals, totals, out=np.zeros_like(totals, dtype=float), where=totals!=0)
-            else:
-                heights = vals
-                
-            label = a
-            color = C.get(a, "#9ca3af")
-            
-            ax.bar(x, heights, bottom=bottom, width=0.75, color=color, 
-                   edgecolor="white", linewidth=0.5, alpha=0.9, label=label)
-            bottom += heights
-
-        if is_share:
-            ax.set_ylabel("Cumulative Behavior Composition (%)", fontsize=14)
-            ax.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=1.0, decimals=0))
-            ax.set_ylim(0, 1.0)
-        else:
-            ax.set_ylabel("Number of Households", fontsize=14)
-
-        ax.set_xticks([i for i in x if years[i] % 2 == 0])
-        ax.set_xticklabels([str(years[i]) for i in x if years[i] % 2 == 0], fontsize=12)
-        ax.grid(True, axis="y", linestyle="--", alpha=0.2)
-
-    # (a) Homeowner Share
-    # Composition of staying population + this year's relocatees (Flow)
-    _draw_stacked(ax11, df_own, owner_actions, is_share=True)
-    ax11.set_title("Homeowner", fontsize=16, pad=12, fontweight="bold")
-    _panel_label(ax11, "(a)")
-    _shade_year_bars(ax11, years, severe_years)
-    
-    # (b) Renter Share
-    # Renter denominator varies by year? Or fix to baseline?
-    # Usually Renters churn. Normalizing by CURRENT year total N is typical for share.
-    # Logic: df_rent has 'N'.
-    # We use that as denominator row-by-row.
-    denom_r = df_rent[list(renter_actions)].sum(axis=1).values # Or use stored 'N'
-    _draw_stacked(ax12, df_rent, renter_actions, is_share=True) # Will calculate row sum automatically
-    ax12.set_title("Renter", fontsize=16, pad=12, fontweight="bold")
-    _panel_label(ax12, "(b)")
-    _shade_year_bars(ax12, years, severe_years)
-
-    if show_counts:
-        # (c) Homeowner Counts
-        _draw_stacked(ax21, df_own, owner_actions, is_share=False)
-        ax21.set_title("Homeowner Householders (Counts)", fontsize=15, pad=10)
-        _panel_label(ax21, "(c)")
-        _shade_year_bars(ax21, years, severe_years, alpha=0.25)
-        
-        # (d) Renter Counts
-        _draw_stacked(ax22, df_rent, renter_actions, is_share=False)
-        ax22.set_title("Renter Householders (Counts)", fontsize=15, pad=10)
-        _panel_label(ax22, "(d)")
-        _shade_year_bars(ax22, years, severe_years, alpha=0.25)
-        ax21.set_xlabel("Simulation Year", fontsize=15, fontweight="bold", labelpad=12)
-        ax22.set_xlabel("Simulation Year", fontsize=15, fontweight="bold", labelpad=12)
-    else:
-        ax12.set_xlabel("Simulation Year", fontsize=15, fontweight="bold", labelpad=12)
-
-    # Legend Inside (a)
-    all_h, all_l = [], []
-    # Collect unique handles
-    seen = set()
-    for ax in [ax11, ax12]:
-        h, l = ax.get_legend_handles_labels()
-        for hi, li in zip(h, l):
-            if li not in seen:
-                seen.add(li)
-                all_h.append(hi)
-                all_l.append(li)
-    
-    # Add severe year
-    sev_handle = Patch(facecolor="#93c5fd", edgecolor="none", alpha=0.3, label="Severe flood year")
-    all_h.append(sev_handle)
-    all_l.append("Severe flood year")
-
-    ax12.legend(handles=all_h, labels=all_l, loc='upper center', 
-               frameon=True, facecolor='white', edgecolor='black', 
-               framealpha=1.0, ncol=3, fontsize=14)
-
-    out_dir = Path(fig_root) / "decisions"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"action_panels_share_and_counts{out_suffix}.png"
-    fig.savefig(out_path, bbox_inches="tight", dpi=dpi)
-    plt.close(fig)
+    return df_own, df_rent, years
 
 
 
@@ -2868,7 +2901,7 @@ def plot_cumulative_payout_from_tract(fin_dir: Path, fig_root: Path,
     for df in tables:
         if "__year" not in df.columns:
             continue
-        y = int(df["__year"].iloc[0])
+        y = df.attrs["year"]
         
         # Get payout columns (try different naming conventions)
         payout_col = None
@@ -2942,7 +2975,7 @@ def plot_flood_damage_by_group_from_tract(fin_dir: Path, fig_root: Path,
     for df in tables:
         if "__year" not in df.columns:
             continue
-        y = int(df["__year"].iloc[0])
+        y = df.attrs["year"]
         
         # Get owner/renter gross damage columns
         owner_dmg = 0.0
@@ -3026,25 +3059,20 @@ def plot_annual_flood_damage_from_tract(fin_dir: Path, fig_root: Path,
     for df in tables:
         if "__year" not in df.columns:
             continue
-        y = int(df["__year"].iloc[0])
+        y = df.attrs["year"]
         
         # Get total gross damage
-        total_dmg = 0.0
-        for col in ["gross_total_kUSD", "gross_total_usd"]:
-            if col in df.columns:
-                val = pd.to_numeric(df[col], errors="coerce").sum()
-                total_dmg = val * 1000 if "kUSD" in col else val
-                break
-        
-        if total_dmg == 0:
-            # Fall back to sum of owner + renter
-            for col in ["owner_gross_total_kUSD", "renter_gross_total_kUSD"]:
-                if col in df.columns:
-                    total_dmg += pd.to_numeric(df[col], errors="coerce").sum() * 1000
-            for col in ["owner_gross_total_usd", "renter_gross_total_usd"]:
-                if col in df.columns:
-                    total_dmg += pd.to_numeric(df[col], errors="coerce").sum()
-        
+        def _gross_sum_usd(prefix: str) -> float | None:
+            for units, factor in (("kUSD", 1000), ("usd", 1)):
+                column = f"{prefix}gross_total_{units}"
+                if column in df:
+                    return float(pd.to_numeric(df[column], errors="coerce").sum()) * factor
+            return None
+
+        total_dmg = _gross_sum_usd("")
+        if total_dmg is None:
+            total_dmg = (_gross_sum_usd("owner_") or 0.0) + (_gross_sum_usd("renter_") or 0.0)
+
         rows.append({"year": y, "total_damage_usd": total_dmg})
     
     if not rows:
@@ -3109,16 +3137,16 @@ def plot_fi_by_flood_prone(decisions_dir: Path, fig_root: Path,
         print("[warn] No all_years decision file for flood-prone analysis")
         return
     
-    dec = pd.read_csv(all_years_file)
+    dec = pd.read_csv(all_years_file, dtype={"tract_geoid": str})
     if 'year' not in dec.columns:
         # Load from individual files
         import glob, re
-        files = list(decisions_dir.glob("action_share_owner_renter_tract_*.csv"))
+        files = list(decisions_dir.glob("action_share_owner_renter_tract_[0-9][0-9][0-9][0-9].csv"))
         dfs = []
         for f in files:
             match = re.search(r'tract_(\d{4})\.csv', str(f))
             if match:
-                df = pd.read_csv(f)
+                df = pd.read_csv(f, dtype={"tract_geoid": str})
                 df['year'] = int(match.group(1))
                 dfs.append(df)
         dec = pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
@@ -3244,7 +3272,7 @@ def plot_fi_delta_after_floods(decisions_dir: Path, fig_root: Path,
     dec = pd.read_csv(all_years_file)
     if 'year' not in dec.columns:
         import glob, re
-        files = list(decisions_dir.glob("action_share_owner_renter_tract_*.csv"))
+        files = list(decisions_dir.glob("action_share_owner_renter_tract_[0-9][0-9][0-9][0-9].csv"))
         dfs = []
         for f in files:
             match = re.search(r'tract_(\d{4})\.csv', str(f))
@@ -3332,7 +3360,7 @@ def plot_owner_vs_renter_fi(decisions_dir: Path, fig_root: Path,
     dec = pd.read_csv(all_years_file)
     if 'year' not in dec.columns:
         import glob, re
-        files = list(decisions_dir.glob("action_share_owner_renter_tract_*.csv"))
+        files = list(decisions_dir.glob("action_share_owner_renter_tract_[0-9][0-9][0-9][0-9].csv"))
         dfs = []
         for f in files:
             match = re.search(r'tract_(\d{4})\.csv', str(f))
@@ -3392,8 +3420,10 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
     plot_tp_outputs(tp_traj, fig_root)
     
     # ======== Check data availability ========
-    has_household_data = bool(_load_finance_household_years(fin_dir))
-    has_tract_data = bool(_load_finance_tract_years(fin_dir))
+    has_household_data = _has_readable_finance_csv(fin_dir, "finance_households_*.csv")
+    has_tract_data = _has_readable_finance_csv(
+        fin_dir, "finance_tract_*.csv", exclude_all_years=True
+    )
     
     if has_household_data:
         # Full household-level plots
@@ -3422,6 +3452,8 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
     elif has_tract_data:
         # Fallback to tract-level plots
         print("[info] Using tract-level data for finance plots (summary/minimal mode)")
+        plot_fin_cost_owner_renter(fin_dir, fig_root)
+        plot_payout_owner_renter(fin_dir, fig_root, show_rate=True, rate_ylim=(0, 1.0), poster=poster)
         plot_cumulative_payout_from_tract(fin_dir, fig_root, severe_years=(2011, 2014, 2021))
         plot_flood_damage_by_group_from_tract(fin_dir, fig_root, severe_years=(2011, 2014, 2021))
         plot_annual_flood_damage_from_tract(fin_dir, fig_root, severe_years=(2011, 2014, 2021))
@@ -3696,15 +3728,15 @@ def output_flood_impact_csv(decisions_dir: Path, output_dir: Path,
     if not all_years_file.exists():
         return
     
-    dec = pd.read_csv(all_years_file)
+    dec = pd.read_csv(all_years_file, dtype={"tract_geoid": str})
     if 'year' not in dec.columns:
         import re
-        files = list(decisions_dir.glob("action_share_owner_renter_tract_*.csv"))
+        files = list(decisions_dir.glob("action_share_owner_renter_tract_[0-9][0-9][0-9][0-9].csv"))
         dfs = []
         for f in files:
             match = re.search(r'tract_(\d{4})\.csv', str(f))
             if match:
-                df = pd.read_csv(f)
+                df = pd.read_csv(f, dtype={"tract_geoid": str})
                 df['year'] = int(match.group(1))
                 dfs.append(df)
         dec = pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
@@ -3718,7 +3750,11 @@ def output_flood_impact_csv(decisions_dir: Path, output_dir: Path,
     from utils.flood_prone import flood_prone_flags
 
     flood_file = decisions_dir.parent / "flood_years_by_tract.csv"
-    fp_flags = flood_prone_flags(flood_file, tracts)
+    try:
+        fp_flags = flood_prone_flags(flood_file, tracts)
+    except ValueError as exc:
+        print(f"[info] Flood-impact map requires complete classification data: {exc}")
+        return
     
     # Calculate deltas for each tract
     rows = []

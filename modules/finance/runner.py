@@ -28,7 +28,7 @@ def run_finance_for_year(
     state_event: pd.DataFrame,
     depth_map: Dict[str, float],
     ratio_by_tract: Dict[str, float],
-    decisions: pd.DataFrame,
+    decisions: pd.DataFrame | None,
     policy: Dict,
     idxer: Optional[object] = None,
     gate_by_decisions: bool = True,
@@ -42,6 +42,7 @@ def run_finance_for_year(
     owner_contents_ratio: float = 0.57,
     owner_insures_both: bool = False,
     ffe_ft: float = 0.5,
+    fixed_point: bool = False,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Apply insurance financials for a single simulation year.
@@ -67,7 +68,21 @@ def run_finance_for_year(
     df["event_tract_geoid"] = df[tract_col].astype(str)
 
     # Map flood depths (vectorized via Series lookup)
-    if "event_depth_m" not in df.columns:
+    if fixed_point:
+        required = ["event_depth_m", "has_FI", "gross_structure_loss_kUSD", "gross_contents_loss_kUSD"]
+        if not set(required).issubset(df.columns):
+            raise ValueError("Fixed-point finance requires recorded event depths, insurance, and losses")
+        values = df[required].apply(pd.to_numeric, errors="raise")
+        if (
+            not np.isfinite(values.to_numpy(dtype=float)).all()
+            or values.lt(0).any().any()
+            or not values["has_FI"].isin([0, 1]).all()
+            or not df["i"].is_unique
+        ):
+            raise ValueError("Fixed-point finance requires finite losses, valid insurance and unique households")
+        if gate_by_decisions or decisions is not None:
+            raise ValueError("Fixed-point finance uses the event insurance state without reapplying decisions")
+    elif "event_depth_m" not in df.columns:
         _depth_series = pd.Series(depth_map, dtype=float)
         df["event_depth_m"] = df["event_tract_geoid"].map(_depth_series).astype(float)
 
@@ -112,8 +127,12 @@ def run_finance_for_year(
         },
     )
 
+    if fixed_point:
+        FIN_HH["uncompensated_loss_kUSD"] = FIN_HH["gross_total_kUSD"] - FIN_HH["payout_total_kUSD"]
+        FIN_HH["uncompensated_loss_usd"] = FIN_HH["uncompensated_loss_kUSD"] * 1000.0
+
     # ---- Aggregate to tract level ----
-    FIN_TRACT = aggregate_by_tract(FIN_HH, tract_col=tract_col)
+    FIN_TRACT = aggregate_by_tract(FIN_HH, tract_col=tract_col, complete_schema=fixed_point)
 
     # ---- Tract-level premium breakdown ----
     tmp = FIN_HH.copy()
@@ -159,6 +178,10 @@ def run_finance_for_year(
     prem_tract["renter_premium_total_usd"] = prem_tract["renter_premium_contents_usd"]
 
     FIN_TRACT = FIN_TRACT.merge(prem_tract, on="tract_geoid", how="left")
+    if fixed_point:
+        uncompensated = FIN_HH.groupby(tract_col, as_index=False)["uncompensated_loss_kUSD"].sum()
+        FIN_TRACT = FIN_TRACT.merge(uncompensated, on=tract_col, how="left", validate="one_to_one")
+        FIN_TRACT["uncompensated_loss_usd"] = FIN_TRACT["uncompensated_loss_kUSD"] * 1000.0
 
     # ---- Save complete CSV outputs ----
     if save_csv and output_dir is not None:
@@ -173,6 +196,8 @@ def run_finance_for_year(
                 "gross_structure_loss", "gross_contents_loss",
                 "event_depth_m", "event_tract_geoid", "event_year",
             ]
+            if fixed_point:
+                redundant = [c for c in redundant if c not in {"event_depth_m", "event_tract_geoid", "event_year"}]
             cols_to_drop = set(usd_cols + redundant)
             out_hh = out_hh.drop(columns=[c for c in cols_to_drop if c in out_hh.columns])
 

@@ -88,6 +88,7 @@ def run_one_year_mgmix_fast(
     tract_psy: pd.DataFrame | None = None,
     idxer=None,
     w_vec: np.ndarray | None = None,
+    transition: Callable[[pd.DataFrame, pd.DataFrame], tuple[pd.DataFrame, pd.DataFrame, dict]] | None = None,
 ):
     """
     Return (decisions_df, state_next, changes) using household-level psychology.
@@ -125,6 +126,11 @@ def run_one_year_mgmix_fast(
     base = state[["i","group","tract_geoid"]].reset_index(drop=True)
     dec  = base.join(dec)
     dec.insert(3, "year", year)
+
+    # Fixed-point mode owns the complete post-event transition.  Returning here
+    # intentionally bypasses tract destination ranking and all legacy dynamics.
+    if transition is not None:
+        return transition(dec, state)
 
     # 3.5) If depth is provided, select shallower destination for RL
     if depth_m_by_tract:

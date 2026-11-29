@@ -281,6 +281,53 @@ def ratio_by_tract_from_vuln(
 # Household Flood Damage Attachment
 # =============================================================================
 
+def compute_fixed_point_losses(
+    state: pd.DataFrame,
+    event_depths: pd.DataFrame,
+    *,
+    modules_root: Path,
+    ffe_ft: float,
+    owner_contents_ratio: float,
+) -> tuple[pd.DataFrame, dict[str, float]]:
+    """Compute event losses once and aggregate the same losses into tract TP ratios."""
+    if not np.isfinite([ffe_ft, owner_contents_ratio]).all() or min(ffe_ft, owner_contents_ratio) < 0:
+        raise ValueError("Fixed-point floor height and contents ratio must be finite and nonnegative")
+    if len(state) != len(event_depths) or not state["i"].is_unique:
+        raise ValueError("Fixed-point event requires exactly one depth per active household")
+    event = state.merge(event_depths, on="i", how="left", sort=False, validate="one_to_one")
+    numeric_cols = ["event_depth_m", "elev_ft_total", "rcv_kUSD", "contents_kUSD"]
+    numeric = event[numeric_cols].apply(pd.to_numeric, errors="raise")
+    if not np.isfinite(numeric.to_numpy(dtype=float)).all() or numeric.lt(0).any().any():
+        raise ValueError("Fixed-point depths, elevation, and asset values must be finite and nonnegative")
+    event[numeric_cols] = numeric
+    owner = event["group"].eq("owner")
+    if not (owner | event["group"].eq("renter")).all():
+        raise ValueError("Fixed-point tenure must be owner or renter")
+    fill_contents = owner & event["contents_kUSD"].eq(0)
+    event.loc[fill_contents, "contents_kUSD"] = (
+        owner_contents_ratio * event.loc[fill_contents, "rcv_kUSD"]
+    )
+    cat = event[["event_depth_m", "rcv_kUSD", "contents_kUSD"]].rename(
+        columns={"event_depth_m": "depth_m"}
+    )
+    cat["ffe_ft_adjust"] = ffe_ft + event["elev_ft_total"]
+    cat.loc[~owner, "rcv_kUSD"] = 0.0
+    losses = compute_losses_quick(cat, modules_root, ffe_ft)
+    dry = event["event_depth_m"].eq(0)
+    event["gross_structure_loss_kUSD"] = losses["gross_structure_loss"].where(~dry, 0.0)
+    event["gross_contents_loss_kUSD"] = losses["gross_contents_loss"].where(~dry, 0.0)
+    event["gross_total_kUSD"] = event["gross_structure_loss_kUSD"] + event["gross_contents_loss_kUSD"]
+    tract = (
+        event.assign(eligible_asset_kUSD=cat["rcv_kUSD"] + cat["contents_kUSD"])
+        .groupby("tract_geoid")[["gross_total_kUSD", "eligible_asset_kUSD"]]
+        .sum()
+    )
+    ratios = tract["gross_total_kUSD"].div(tract["eligible_asset_kUSD"].where(
+        tract["eligible_asset_kUSD"] > 0
+    )).fillna(0.0).clip(0.0, 1.0)
+    return event, ratios.to_dict()
+
+
 def _attach_hh_flood_damage(
     state_df: pd.DataFrame,
     year: int,

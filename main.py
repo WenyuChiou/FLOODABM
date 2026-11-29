@@ -87,6 +87,8 @@ See config/abm_params.yaml for all configurable parameters.
 from __future__ import annotations
 from pathlib import Path
 import argparse
+from functools import partial
+import hashlib
 import json
 import os
 import sys
@@ -117,6 +119,7 @@ from utils.main_helpers import (
 )
 from modules.actions.vuln_for_tp import (
     ratio_by_tract_from_vuln,
+    compute_fixed_point_losses,
     _attach_hh_flood_damage,
     _export_tract_flood_damage,
 )
@@ -125,7 +128,11 @@ from modules.actions.decision import (
     load_predictors, _init_fi_flags_from_yaml,
 )
 from modules.finance import run_finance_for_year
-from modules.wrr_flood_sequence import EVENT_ORDERS, depth_sampling_seed, relabel_depth_inputs
+from modules.fixed_exposure import load_fixed_exposure
+from modules.actions.fixed_point import apply_fixed_point_actions
+from modules.wrr_flood_sequence import (
+    EVENT_ORDERS, YEARS as WRR_YEARS, depth_sampling_seed, relabel_depth_inputs,
+)
 from modules.wrr_action_intervals import CASES as WRR_ACTION_CASES, apply_wrr_action_interval
 from utils.sa_output_manager import SAOutputManager
 
@@ -327,10 +334,6 @@ def run_single_scenario(
     MODULES_ROOT = ROOT / "modules"
     ACTIONS_DIR = MODULES_ROOT / "actions"
     CONFIG_DIR = ROOT / "config"
-    CONFIG_PATH = CONFIG_DIR / "abm_params.yaml"
-
-    # Load YAML first (so CLI can override it)
-    CFG = load_yaml_cfg(CONFIG_PATH)
 
     # Auto-detect available model directories using ModelRegistry
     from utils.model_registry import ModelRegistry
@@ -341,6 +344,8 @@ def run_single_scenario(
 
     # ---------- CLI args (override YAML) ----------
     ap = argparse.ArgumentParser(description="FLOODABM main runner")
+    ap.add_argument("--config", type=Path, default=CONFIG_DIR / "abm_params.yaml",
+                    help="Simulation YAML; fixed-point input paths are relative to this file")
     ap.add_argument("--thr-owner", type=float, help="Override flood.ratio_threshold_owner")
     ap.add_argument("--thr-renter", type=float, help="Override flood.ratio_threshold_renter")
     ap.add_argument("--shock-owner", type=float, help="Override tp_config.shock_scale_owner")
@@ -389,6 +394,16 @@ def run_single_scenario(
         help="Override draw_bounds.FI_renter without changing homeowner FI bounds.",
     )
     args = ap.parse_args(argv)
+    CFG = load_yaml_cfg(args.config)
+    hazard = CFG.get("hazard") or {}
+    depths_mode = hazard.get("depths_mode", "grid_hist")
+    if depths_mode not in {"grid_hist", "fixed_point"}:
+        ap.error(f"Unknown hazard.depths_mode: {depths_mode}")
+    fixed_point = depths_mode == "fixed_point"
+    if fixed_point and (not args.out_root or args.wrr_s4_case is not None):
+        ap.error("fixed_point requires --out-root and does not replay archived --wrr-s4-case settings")
+    if fixed_point and args.years is not None and args.years <= 0:
+        ap.error("--years must be positive in fixed_point mode")
     saved_replay = args.wrr_flood_order is not None or args.wrr_s4_case is not None
     if args.wrr_flood_order is not None:
         if not args.no_plots:
@@ -452,7 +467,7 @@ def run_single_scenario(
     # Always include model name in output path for consistent structure
     model_output = OUT_ROOT / args.model_dir
     OUTPUT_DIR = model_output / SCEN
-    if not saved_replay:
+    if not (saved_replay or fixed_point):
         OUTPUT_DIR = OUTPUT_DIR.resolve()
     else:
         if (
@@ -460,7 +475,9 @@ def run_single_scenario(
             or model_output.is_symlink()
             or model_output.resolve() != model_output
         ):
-            option = "--wrr-flood-order" if args.wrr_s4_case is None else "--wrr-s4-case"
+            option = "fixed_point" if fixed_point else (
+                "--wrr-flood-order" if args.wrr_s4_case is None else "--wrr-s4-case"
+            )
             ap.error(f"{option} requires a model directory inside the explicit output root")
         # Do not resolve a possibly dangling scenario link into a new destination.
         OUTPUT_DIR.mkdir(parents=True, exist_ok=False)
@@ -490,18 +507,26 @@ def run_single_scenario(
         ACTIONS_DIR, FILES.get("depth_distributions"), MODULES_ROOT
     )
     PATH_EVENTS = resolve_path(ACTIONS_DIR, FILES.get("flood_events"), MODULES_ROOT)
-    PATH_HOUSEHOLDS = resolve_path(ACTIONS_DIR, FILES.get("households"), MODULES_ROOT)
-    if not PATH_HOUSEHOLDS or not PATH_HOUSEHOLDS.exists():
+    PATH_RENTAL_SLOTS = None
+    if fixed_point:
+        if not FILES.get("households"):
+            raise ValueError("Fixed-point mode requires files.households")
+        PATH_HOUSEHOLDS = (args.config.resolve().parent / FILES["households"]).resolve()
+        if FILES.get("rental_slots"):
+            PATH_RENTAL_SLOTS = (args.config.resolve().parent / FILES["rental_slots"]).resolve()
+    else:
+        PATH_HOUSEHOLDS = resolve_path(ACTIONS_DIR, FILES.get("households"), MODULES_ROOT)
+        if not PATH_DEPTHS or not PATH_DEPTHS.exists():
+            raise FileNotFoundError("Depths file is required. Set files.depths_overall in YAML (JSON/CSV supported).")
+        if not PATH_DEPTH_DISTRIBUTIONS or not PATH_DEPTH_DISTRIBUTIONS.exists():
+            raise FileNotFoundError(
+                "Grid-cell depth distributions are required. Set files.depth_distributions "
+                "in YAML to the matching tract-year CSV."
+            )
+        print(f"[info] Using depths file:   {PATH_DEPTHS}")
+    if not PATH_HOUSEHOLDS or not PATH_HOUSEHOLDS.is_file():
         raise FileNotFoundError("Households exposure DB is required. Set files.households (CSV) in YAML.")
-    if not PATH_DEPTHS or not PATH_DEPTHS.exists():
-        raise FileNotFoundError("Depths file is required. Set files.depths_overall in YAML (JSON/CSV supported).")
-    if not PATH_DEPTH_DISTRIBUTIONS or not PATH_DEPTH_DISTRIBUTIONS.exists():
-        raise FileNotFoundError(
-            "Grid-cell depth distributions are required. Set files.depth_distributions "
-            "in YAML to the matching tract-year CSV."
-        )
     print(f"[info] Using households CSV: {PATH_HOUSEHOLDS}")
-    print(f"[info] Using depths file:   {PATH_DEPTHS}")
 
     # =========================================================================
     # SECTION 4: CORE PARAMETER EXTRACTION
@@ -516,7 +541,6 @@ def run_single_scenario(
     posterior_idx = os.environ.get("FLOODABM_POSTERIOR_IDX")
     if posterior_idx is not None:
         print(f"[cfg] Bayesian posterior draw index={posterior_idx}")
-    rng = np.random.RandomState(SEED)
     YEARS_STEP = float(CFG.get("years_step", 1.0))
     DYN = CFG.get("action_dynamics") or {}
     INS_JSON = CFG.get("insurance_init", {}) or {}
@@ -553,6 +577,10 @@ def run_single_scenario(
     BP_SAMPLER = str(DYN.get("bp_sampler", "lognorm_from_totals"))
 
     CV_NJ = {"rcv": 0.694, "contents": 1.8}
+    if fixed_point and (RL_BACKFILL or BP_BACKFILL or not EH_ONE_TIME
+                        or EH_ONCE_MIN_FT != EH_ONCE_MAX_FT
+                        or not np.isfinite(EH_ONCE_MIN_FT) or EH_ONCE_MIN_FT <= 0):
+        raise ValueError("Fixed-point actions require no backfill and one fixed positive elevation increment")
 
     # ---------------------------------------------------------------------------
     # Decision threshold: minimum adoption probability before the random draw.
@@ -579,28 +607,65 @@ def run_single_scenario(
     # =========================================================================
     # SECTION 5: DATA LOADING
     # =========================================================================
-    # Load flood depth data (long format: tract × year × depth_m)
-    DEPTHS_LONG = load_depths_legacy(PATH_DEPTHS)
-    DEPTH_DISTRIBUTIONS = load_depth_distributions(PATH_DEPTH_DISTRIBUTIONS)
     source_by_target = {}
-    if args.wrr_flood_order is not None:
-        DEPTHS_LONG, DEPTH_DISTRIBUTIONS, source_by_target = relabel_depth_inputs(
-            args.wrr_flood_order, DEPTHS_LONG, DEPTH_DISTRIBUTIONS
+    exposure = None
+    if fixed_point:
+        # Supported point-depth inputs are keyed by simulation/source year.
+        YEARS = years_from_cfg(CFG, WRR_YEARS, PATH_EVENTS)
+        if args.wrr_flood_order is not None:
+            if tuple(YEARS) != WRR_YEARS or args.years is not None:
+                ap.error("Fixed-point WRR flood-order replay requires all 2011–2023 target years")
+            source_by_target = dict(zip(WRR_YEARS, EVENT_ORDERS[args.wrr_flood_order], strict=True))
+        if args.years is not None:
+            YEARS = YEARS[:args.years]
+        if not YEARS:
+            raise ValueError("Fixed-point configuration selects no flood years")
+        source_years = {source_by_target.get(year, year) for year in YEARS}
+        coverage_mode = hazard.get("coverage_mode", "strict")
+        exposure = load_fixed_exposure(
+            PATH_HOUSEHOLDS, source_years, coverage_mode=coverage_mode,
+            rental_slots_path=PATH_RENTAL_SLOTS,
         )
-        print(f"[info] WRR flood order {args.wrr_flood_order}, source years: {list(source_by_target.values())}")
-    validate_depth_distribution_alignment(DEPTHS_LONG, DEPTH_DISTRIBUTIONS)
-    print(f"[info] Using depth distributions: {len(DEPTH_DISTRIBUTIONS)} tract-years")
-    YEARS = years_from_cfg(CFG, DEPTHS_LONG["year"].unique(), PATH_EVENTS)
-    if args.years:
-        YEARS = sorted(YEARS)[:args.years]
+        STATE = exposure.state
+        exposure.coverage.to_csv(OUTPUT_DIR / "exposure_coverage.csv", index=False)
+        with PATH_HOUSEHOLDS.open("rb") as source:
+            household_sha256 = hashlib.file_digest(source, "sha256").hexdigest()
+        rental_slots_sha256 = None
+        if PATH_RENTAL_SLOTS is not None:
+            with PATH_RENTAL_SLOTS.open("rb") as source:
+                rental_slots_sha256 = hashlib.file_digest(source, "sha256").hexdigest()
+        manifest = {
+            "schema_version": 1,
+            "hazard_mode": depths_mode, "coverage_mode": coverage_mode, "depth_units": "m",
+            "scenario": SCEN, "model": args.model_dir,
+            "source_year_by_year": {year: source_by_target.get(year, year) for year in YEARS},
+            "initial_households": len(STATE), "decision_seed": DECISION_SEED,
+            "posterior_index": posterior_idx, "households_sha256": household_sha256,
+            "rental_slots_sha256": rental_slots_sha256, "output_mode": output_mode,
+            "config": CFG,
+        }
+        (OUTPUT_DIR / "exposure_manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    else:
+        DEPTHS_LONG = load_depths_legacy(PATH_DEPTHS)
+        DEPTH_DISTRIBUTIONS = load_depth_distributions(PATH_DEPTH_DISTRIBUTIONS)
+        if args.wrr_flood_order is not None:
+            DEPTHS_LONG, DEPTH_DISTRIBUTIONS, source_by_target = relabel_depth_inputs(
+                args.wrr_flood_order, DEPTHS_LONG, DEPTH_DISTRIBUTIONS
+            )
+            print(f"[info] WRR flood order {args.wrr_flood_order}, source years: {list(source_by_target.values())}")
+        validate_depth_distribution_alignment(DEPTHS_LONG, DEPTH_DISTRIBUTIONS)
+        print(f"[info] Using depth distributions: {len(DEPTH_DISTRIBUTIONS)} tract-years")
+        YEARS = years_from_cfg(CFG, DEPTHS_LONG["year"].unique(), PATH_EVENTS)
+        if args.years:
+            YEARS = sorted(YEARS)[:args.years]
+        STATE = load_households_csv(PATH_HOUSEHOLDS)
     print(f"[info] YEARS: {YEARS}")
-
-    # Load household exposure database (psych + has_FI pre-baked in CSV)
-    STATE = load_households_csv(PATH_HOUSEHOLDS)
     print(f"[info] Loaded households: {len(STATE):,} rows")
     SFHA_CFG = CFG.get("sfha_initialization", {}) or {}
     SFHA_SHARE_MAP: dict[str, float] = {}
-    if bool(SFHA_CFG.get("enabled", False)):
+    if bool(SFHA_CFG.get("enabled", False)) and not fixed_point:
         if "inside_SFHA" not in STATE.columns:
             raise ValueError("SFHA-aware configuration requires inside_SFHA in households CSV")
         STATE["inside_SFHA"] = pd.to_numeric(STATE["inside_SFHA"], errors="raise").astype("int8")
@@ -645,9 +710,12 @@ def run_single_scenario(
     # =========================================================================
     # Initialize tract-level psychological factors (TP, CP, SP, SC, PA)
     # for both owner (homeowner) and renter groups
-    TRACTS = sorted(
-        set(DEPTHS_LONG["tract_geoid"].astype(str)) | set(STATE["tract_geoid"].astype(str))
-    )
+    TRACTS = set(STATE["tract_geoid"].astype(str))
+    if exposure is None:
+        TRACTS.update(DEPTHS_LONG["tract_geoid"].astype(str))
+    else:
+        TRACTS.update(exposure.points["tract_geoid"].astype(str))
+    TRACTS = sorted(TRACTS)
     PARAMS_OWNER = grp_params_from_yaml(CFG, "owner", TPGroupParams)
     PARAMS_RENTER = grp_params_from_yaml(CFG, "renter", TPGroupParams)
     TP_CFG = TPConfig(
@@ -710,39 +778,34 @@ def run_single_scenario(
 
         # -----------------------------------------------------------------------
         # STEP 7.2: Load flood depth data for current year
-        # Create tract → depth_m mapping for vulnerability calculation
-        # -----------------------------------------------------------------------
-        depths_y = depths_for_year(DEPTHS_LONG, y)
-        dmap = dict(zip(depths_y["tract_geoid"].astype(str), depths_y["depth_m"].astype(float)))
-        # Use a separate deterministic stream so the calibrated behavioral
-        # draws are unchanged by household-level exposure sampling.
-        sampled_depths = sample_event_depths(
-            STATE_V,
-            y,
-            DEPTH_DISTRIBUTIONS,
-            np.random.RandomState(depth_sampling_seed(SEED, int(y), source_by_target)),
-        )
-
-        # -----------------------------------------------------------------------
-        # STEP 7.3: Calculate flood damage using vulnerability curves
-        # Attaches gross_structure_loss_kUSD and gross_contents_loss_kUSD
-        # -----------------------------------------------------------------------
-        STATE_V_WITH_DMG = _attach_hh_flood_damage(
-            state_df=STATE_V.copy(), year=y, depths_long=DEPTHS_LONG,
-            modules_root=ROOT / "modules", ffe_ft=FFE_FT,
-            event_depth_m=sampled_depths,
-        )
+        source_year = source_by_target.get(y, y)
+        if exposure is not None:
+            STATE_V = STATE_V.sort_values("i").reset_index(drop=True)
+            STATE_V_WITH_DMG, ratio_raw = compute_fixed_point_losses(
+                STATE_V, exposure.event_depths(STATE_V, source_year),
+                modules_root=MODULES_ROOT, ffe_ft=FFE_FT,
+                owner_contents_ratio=OWNER_CONTENTS_RATIO,
+            )
+            STATE_V_WITH_DMG["event_source_year"] = source_year
+            dmap = STATE_V_WITH_DMG.groupby("tract_geoid")["event_depth_m"].mean().to_dict()
+        else:
+            depths_y = depths_for_year(DEPTHS_LONG, y)
+            dmap = dict(zip(depths_y["tract_geoid"].astype(str), depths_y["depth_m"].astype(float)))
+            sampled_depths = sample_event_depths(
+                STATE_V, y, DEPTH_DISTRIBUTIONS,
+                np.random.RandomState(depth_sampling_seed(SEED, int(y), source_by_target)),
+            )
+            STATE_V_WITH_DMG = _attach_hh_flood_damage(
+                state_df=STATE_V.copy(), year=y, depths_long=DEPTHS_LONG,
+                modules_root=MODULES_ROOT, ffe_ft=FFE_FT, event_depth_m=sampled_depths,
+            )
+            ratio_raw = ratio_by_tract_from_vuln(
+                state=STATE_V, depths_long=DEPTHS_LONG, year=y,
+                modules_root=MODULES_ROOT, FFE_ft=FFE_FT,
+                owner_contents_ratio=OWNER_CONTENTS_RATIO,
+            )
         _export_tract_flood_damage(state_with_damage=STATE_V_WITH_DMG, year=y, out_root=OUTPUT_DIR)
 
-        # -----------------------------------------------------------------------
-        # STEP 7.4: Compute damage ratio for TP shock calculation
-        # ratio = total_loss / total_value per tract (0-1 scale)
-        # -----------------------------------------------------------------------
-        ratio_raw = ratio_by_tract_from_vuln(
-            state=STATE_V, depths_long=DEPTHS_LONG, year=y,
-            modules_root=ROOT / "modules", FFE_ft=FFE_FT,
-            owner_contents_ratio=float(OWNER_CONTENTS_RATIO),
-        )
         # Filter by minimum of owner/renter thresholds; actual group-specific filtering in TP update
         _min_thr = min(_THR_OWNER, _THR_RENTER)
         ratio_used = {str(t): (float(r) if float(r) >= _min_thr else 0.0) for t, r in ratio_raw.items()}
@@ -757,10 +820,10 @@ def run_single_scenario(
             state_event=STATE_V_WITH_DMG,
             depth_map=dmap,
             ratio_by_tract=ratio_used,
-            decisions=dec_prev,
+            decisions=dec_prev if exposure is None else None,
             policy=policy_dict,
             idxer=None,
-            gate_by_decisions=not NO_ACTION,
+            gate_by_decisions=not NO_ACTION and exposure is None,
             renters_have_structure=False,
             tract_col="tract_geoid",
             modules_root=ROOT / "modules",
@@ -773,6 +836,7 @@ def run_single_scenario(
             owner_contents_ratio=OWNER_CONTENTS_RATIO,
             owner_insures_both=OWNER_INSURES_BOTH,
             ffe_ft=FFE_FT,
+            fixed_point=exposure is not None,
         )
 
         # Maintain ordering
@@ -804,8 +868,17 @@ def run_single_scenario(
                 if getattr(args, "deterministic", False)
                 else (DECISION_SEED + y)
             )
+            transition = None
+            if exposure is not None:
+                transition = partial(
+                    apply_fixed_point_actions, points=exposure.points,
+                    point_depths=exposure.depths[source_year], rental_slots=exposure.rental_slots,
+                    destination_seed=DECISION_SEED, year=y, elevation_ft=EH_ONCE_MIN_FT,
+                    apply_rl=APPLY_RL, apply_bp=APPLY_BP,
+                )
+            transition_args = {} if transition is None else {"transition": transition}
             dec, STATE_NEXT_NO_EH, CHG = run_one_year_mgmix_fast(
-                year=y, state=STATE,
+                year=y, state=STATE if exposure is None else STATE_V.drop(columns="year"),
                 predictor_owner=predictor_owner, predictor_renter=predictor_renter,
                 params_owner=PARAMS_OWNER, params_renter=PARAMS_RENTER, tp_cfg=TP_CFG,
                 ratio_by_tract=ratio_used,
@@ -825,11 +898,12 @@ def run_single_scenario(
                     "bp_sampler": BP_SAMPLER,
                     "cv_nj": CV_NJ,
                 },
-                depth_m_by_tract=dmap, rl_dest_k_best=50,
+                depth_m_by_tract=dmap if exposure is None else None, rl_dest_k_best=50,
                 decision_threshold=DECISION_THRESHOLD,
                 draw_bounds=({**(CFG.get("draw_bounds", {}) or {}),
                               "FI_inside_SFHA": SFHA_CFG.get("fi_draw_bounds_inside")}
                              if bool(SFHA_CFG.get("enabled", False)) else CFG.get("draw_bounds", None)),
+                **transition_args,
             )
 
             print(
@@ -858,7 +932,7 @@ def run_single_scenario(
                 })
 
             # Advance to next-year state
-            if bool(SFHA_CFG.get("enabled", False)):
+            if bool(SFHA_CFG.get("enabled", False)) and exposure is None:
                 STATE_NEXT_NO_EH = _refresh_sfha_after_relocation(
                     STATE, STATE_NEXT_NO_EH, SFHA_SHARE_MAP,
                     seed=int(SFHA_CFG.get("assignment_seed", SEED)), year=y,

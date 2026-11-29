@@ -41,3 +41,25 @@ An optional rental slot CSV has columns `unit_id,exposure_point_id`. These entri
 4. The annual FI decision becomes the policy indicator for the next event. In the existing decision tree, RL and FI are exclusive. Any insured move-year event is settled with the origin policy before the action. The no-action scenario retains the initial policies. Buyout compensation is outside the insurance ledger.
 
 Detailed finance records include simulation year, raster-source year, point depth, SFHA and event location. Full output provides household-level diagnostics. The `exposure_manifest.json` records cohort mode, year mapping, input hashes, model and RNG settings. Keep it together with the annual finance and decision outputs.
+
+
+## Compact output and plots
+
+Fixed-point runs default to `summary`. This writes annual tract finance,
+annual tract decision and damage tables, panel counts, TP and coverage reports.
+It omits household finance, household decisions, and both sets of household
+state snapshots. Use `--output-mode full` for household audit trails, premium
+histograms, or loss attribution by policy thresholds.
+
+Output aggregation runs even with `--no-plots`. Regenerate supported figures
+without rerunning the simulation:
+
+```bash
+python -m scripts.utilities.plot_fixed_point_run ../point-run/baseline/baseline
+```
+
+The compact run supports tract and tenure finance plots including payout,
+premium and insured-household OOP, and the action and TP figures. Its action
+panel records realized changes. The annual tract decision file also reports
+attempted rental moves. The legacy reproduction utilities continue to read
+their original benchmark outputs.

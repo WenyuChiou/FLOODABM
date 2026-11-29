@@ -6,12 +6,8 @@ import pandas as pd
 from typing import Callable, Dict, Tuple, List
 
 
-from .decision import (  # type: ignore
-        build_state_indexer, features_take_by_indexer,
-        mix_probs_by_weight, sequential_decision_fast,
-        predict_by_group,
-    )
-from .tp import (TPConfig, TPGroupParams, update_tract_tp_owner_renter, update_household_tp)  # type: ignore
+from .decision import predict_by_group, sequential_decision_fast
+from .tp import TPConfig, TPGroupParams, update_household_tp
 
 
 
@@ -65,7 +61,7 @@ def build_pertract_lognorm_params_from_totals(
     return out
 
 
-def run_one_year_mgmix_fast(
+def run_household_decisions_for_year(
     *,
     year: int,
     state: pd.DataFrame,
@@ -170,6 +166,10 @@ def run_one_year_mgmix_fast(
     return dec, state_next, changes
 
 
+# The old public name is still used with saved analyses.
+run_one_year_mgmix_fast = run_household_decisions_for_year
+
+
 def run_loop_mgmix_fast(
     years: List[int],
     state: pd.DataFrame,
@@ -191,7 +191,7 @@ def run_loop_mgmix_fast(
 
     for y in years:
         ratio_y = ratio_provider(y) if ratio_provider else {}
-        dec, state, _ = run_one_year_mgmix_fast(
+        dec, state, _ = run_household_decisions_for_year(
             year=y,
             state=state,
             predictor_owner=predictor_owner, predictor_renter=predictor_renter,

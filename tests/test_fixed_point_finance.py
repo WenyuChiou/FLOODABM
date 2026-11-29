@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _fixture_config(tmp_path):
-    geoid = "34031000100"
+    geoid = "09001000100"
     rows = []
     for i, group, point, depth, sfha, insured in (
         (4, "renter", "renter-dry", 0.0, 0, 1),
@@ -77,6 +77,13 @@ def test_fixed_point_cli_uses_event_location_and_policy_until_year_end(tmp_path,
             "--out-root", str(output),
         ])
     assert invoked == 3
+    worst_dec = output / "baseline" / "worst" / "decisions"
+    counts = pd.read_csv(worst_dec / "action_share_owner_renter_tract_all_years.csv")
+    assert counts["year"].tolist() == [2011, 2012, 2013]
+    assert counts["owner_n_DN"].tolist() == [2, 2, 2]
+    assert counts["renter_n_DN"].tolist() == [2, 2, 2]
+    assert counts["owner_N_total"].tolist() == [2, 2, 2]
+    assert counts["renter_N_total"].tolist() == [2, 2, 2]
     baseline = output / "baseline" / "baseline"
     worst = output / "baseline" / "worst"
 
@@ -145,3 +152,47 @@ def test_total_buyout_writes_header_complete_empty_year_and_keeps_realized_actio
     shares = pd.read_csv(run / "decisions" / "action_share_owner_renter_tract_2012.csv")
     assert shares.empty
     assert {"tract_geoid", "owner_n_BP", "renter_n_RL_attempted", "renter_n_RL"} <= set(shares.columns)
+
+
+def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path):
+    config = _fixture_config(tmp_path)
+    for mode in ("summary", "full"):
+        root = tmp_path / mode
+        main.main([
+            "--config", str(config), "--scenario", "baseline", "--decision-seed", "923",
+            "--no-plots", "--output-mode", mode, "--out-root", str(root),
+        ])
+    summary = tmp_path / "summary" / "baseline" / "baseline"
+    full = tmp_path / "full" / "baseline" / "baseline"
+    assert not list((summary / "states").glob("*.csv"))
+    assert not list((summary / "finance").glob("finance_households_*.csv"))
+    assert not list((summary / "decisions").glob("decisions_mgmix_*.csv"))
+    assert (summary / "decisions" / "action_panel_counts.csv").is_file()
+    assert (summary / "decisions" / "action_share_owner_renter_tract_all_years.csv").is_file()
+    assert (summary / "vulnerability" / "flood_damage" / "flood_damage_tract_ALL_years.csv").is_file()
+    for relative in (
+        "finance/finance_tract_all_years.csv",
+        "decisions/action_share_owner_renter_tract_all_years.csv",
+        "vulnerability/flood_damage/flood_damage_tract_ALL_years.csv",
+    ):
+        assert pd.read_csv(summary / relative, dtype={"tract_geoid": str})["tract_geoid"].unique().tolist() == [
+            "09001000100",
+        ]
+
+    assert list((full / "finance").glob("finance_households_*.csv"))
+    for path in (summary / "finance").glob("finance_tract_*.csv"):
+        assert path.read_bytes() == (full / "finance" / path.name).read_bytes()
+
+
+def test_vectorized_depth_damage_matches_original_leaf_interpolator():
+    from modules.vulnerability.vulnerability import DamageLossEstimator, Vulnerability
+
+    class ScalarCurve(DamageLossEstimator):
+        pass  # A caller-supplied estimator still uses its scalar methods.
+
+    depths = np.array([0, 0.01, 0.2, 0.5, 1.0, 2.0, 5.0, 9.0, np.nan])
+    for ffe in (0.0, 1.0, 5.0):
+        for name in ("structure_damage", "contents_damage"):
+            bulk = getattr(Vulnerability(), name)(200.0, depths, ffe)
+            scalar = getattr(Vulnerability(estimator=ScalarCurve()), name)(200.0, depths, ffe)
+            np.testing.assert_array_equal(bulk, scalar)

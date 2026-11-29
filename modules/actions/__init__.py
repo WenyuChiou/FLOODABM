@@ -13,16 +13,17 @@ Key Components:
     - vuln_for_tp: Flood ratio calculations from vulnerability data
 
 Example:
-    >>> from modules.actions import run_one_year_fast
+    >>> from modules.actions import run_household_decisions_for_year
     >>> from modules.actions.bayes_fast_predictors import build_fast_predictors
 """
 
-from .pipeline import run_one_year_mgmix_fast, run_loop_mgmix_fast
+from .pipeline import run_household_decisions_for_year, run_one_year_mgmix_fast, run_loop_mgmix_fast
 from .decision import load_predictors, build_state_indexer
 from .bayes_fast_predictors import build_fast_predictors
 
 __all__ = [
     # Main entry points
+    "run_household_decisions_for_year",
     "run_one_year_mgmix_fast",
     "run_loop_mgmix_fast",
 

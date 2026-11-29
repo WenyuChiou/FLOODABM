@@ -111,6 +111,7 @@ from utils._helpers import (
 from utils.main_helpers import (
     build_flood_bookkeeping_rows,
     save_decisions_and_update_prev,
+    action_shares,
     save_action_shares,
     fixed_action_panel_row,
     append_tp_trajectory,
@@ -142,7 +143,7 @@ from utils.sa_output_manager import SAOutputManager
 # POST-SIMULATION: Aggregation & Visualization
 # =============================================================================
 
-from utils.finalize import finalize_and_plot
+from utils.finalize import finalize_and_plot, save_tract_year_tables
 
 
 def load_depth_distributions(path: Path) -> dict[tuple[int, str], np.ndarray]:
@@ -495,6 +496,7 @@ def run_single_scenario(
         "FLOODABM_OUTPUT_MODE", "summary" if fixed_point else "full"
     )
     save_fixed_detail = not fixed_point or output_mode == "full"
+    compact_fixed = fixed_point and output_mode == "minimal"
     output_mgr = SAOutputManager(mode=output_mode, output_dir=OUTPUT_DIR)
     if output_mode != "full":
         print(f"[info] Output mode: {output_mode} (storage optimization enabled)")
@@ -761,6 +763,9 @@ def run_single_scenario(
     tp_rows: list[dict] = []  # Collect TP trajectory data
     action_panel_rows: list[dict[str, int]] = []
     flood_rows: list[dict] = []
+    finance_tables: list[pd.DataFrame] = []
+    damage_tables: list[pd.DataFrame] = []
+    action_tables: list[pd.DataFrame] = []
     INIT_FI_COL = "has_FI"
     dec_prev = STATE[["i"]].copy() if "i" in STATE.columns else STATE.reset_index()[["index"]].rename(columns={"index": "i"})
     dec_prev["has_FI"] = (
@@ -809,7 +814,11 @@ def run_single_scenario(
                 modules_root=MODULES_ROOT, FFE_ft=FFE_FT,
                 owner_contents_ratio=OWNER_CONTENTS_RATIO,
             )
-        _export_tract_flood_damage(state_with_damage=STATE_V_WITH_DMG, year=y, out_root=OUTPUT_DIR)
+        damage = _export_tract_flood_damage(
+            state_with_damage=STATE_V_WITH_DMG, year=y, out_root=None if compact_fixed else OUTPUT_DIR,
+        )
+        if damage is not None:
+            damage_tables.append(damage)
 
         # Filter by minimum of owner/renter thresholds; actual group-specific filtering in TP update
         _min_thr = min(_THR_OWNER, _THR_RENTER)
@@ -854,7 +863,11 @@ def run_single_scenario(
             y, TRACTS, ratio_raw, ratio_used, dmap, _THR_OWNER, _THR_RENTER, DEPTH_THRESHOLD_M
         ))
 
-        FIN_TRACT.to_csv(FIN_DIR / f"finance_tract_{y}.csv", index=False, encoding="utf-8-sig")
+        if compact_fixed:
+            FIN_TRACT.insert(1, "year", y)
+            finance_tables.append(FIN_TRACT)
+        else:
+            FIN_TRACT.to_csv(FIN_DIR / f"finance_tract_{y}.csv", index=False, encoding="utf-8-sig")
 
         if not NO_ACTION:
             # -------------------------------------------------------------------
@@ -917,7 +930,11 @@ def run_single_scenario(
             dec_prev = save_decisions_and_update_prev(dec, STATE, y, DEC_DIR, save_detail=save_fixed_detail)
 
             # Per-tract action shares & EH coverage
-            save_action_shares(dec, STATE_NEXT_NO_EH, y, DEC_DIR)
+            shares = action_shares(dec, STATE_NEXT_NO_EH)
+            if compact_fixed:
+                action_tables.append(shares)
+            else:
+                save_action_shares(shares, y, DEC_DIR)
 
             # TP trajectory (aggregate from household-level to tract-level for output)
             _tp_agg = STATE_NEXT_NO_EH[["tract_geoid","group","TP"]].copy()
@@ -949,6 +966,7 @@ def run_single_scenario(
             dec_prev = handle_no_action_year(
                 STATE, y, DEC_DIR, tp_rows, None,
                 save_detail=save_fixed_detail, include_annual_counts=fixed_point,
+                action_tables=action_tables if compact_fixed else None,
             )
             if fixed_point:
                 action_panel_rows.append(fixed_action_panel_row(y, None, STATE, active=STATE))
@@ -975,12 +993,15 @@ def run_single_scenario(
     # Aggregate results across years and generate visualization plots
     ENABLE_PLOTS_CFG = bool(CFG.get("output", {}).get("enable_plots", True))
     render_plots = ENABLE_PLOTS_CFG and not args.no_plots
-    if fixed_point or render_plots:
+    if compact_fixed:
+        save_tract_year_tables(OUTPUT_DIR, finance_tables, damage_tables, action_tables)
+    if (fixed_point and not compact_fixed) or render_plots:
         finalize_and_plot(
             YEARS, OUTPUT_DIR, FIN_DIR, DEC_DIR, VIS_DIR, CFG, OUT_ROOT, args, tp_rows, flood_rows,
             output_mgr, render_plots=render_plots, export_excel=save_fixed_detail, save_tp=not fixed_point,
+            aggregate_yearly=not compact_fixed,
         )
-    else:
+    elif not compact_fixed:
         print("[info] plotting skipped (enable_plots YAML=", ENABLE_PLOTS_CFG, ", --no-plots=", getattr(args, 'no_plots', False), ")")
     
     if fixed_point:

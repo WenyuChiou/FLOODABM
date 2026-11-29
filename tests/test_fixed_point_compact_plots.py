@@ -138,7 +138,8 @@ def test_finance_plots_use_household_weights_from_tract_output(tmp_path):
     assert list(root.rglob("payout_owner_renter.png"))
 
 
-def test_annual_finance_plots_keep_years_after_all_buyouts(tmp_path):
+@pytest.mark.parametrize("combined", [False, True])
+def test_annual_finance_plots_keep_years_after_all_buyouts(tmp_path, combined):
     from utils.plots import (
         _load_finance_tract_years, plot_annual_flood_damage_from_tract,
         plot_cumulative_payout_from_tract, plot_flood_damage_by_group_from_tract,
@@ -149,8 +150,14 @@ def test_annual_finance_plots_keep_years_after_all_buyouts(tmp_path):
         "tract_geoid": ["09001000100"], "payout_total_usd": [1000],
         "gross_total_usd": [1500], "owner_gross_total_usd": [1500], "renter_gross_total_usd": [0],
     })
-    values.to_csv(finance / "finance_tract_2011.csv", index=False)
-    values.iloc[:0].to_csv(finance / "finance_tract_2012.csv", index=False)
+    if combined:
+        values.assign(year=2011).to_csv(finance / "finance_tract_all_years.csv", index=False)
+        (tmp_path / "exposure_manifest.json").write_text(
+            '{"source_year_by_year": {"2011": 2011, "2012": 2012}}', encoding="utf-8",
+        )
+    else:
+        values.to_csv(finance / "finance_tract_2011.csv", index=False)
+        values.iloc[:0].to_csv(finance / "finance_tract_2012.csv", index=False)
     frames = _load_finance_tract_years(finance)
     assert [frame.attrs["year"] for frame in frames] == [2011, 2012]
     assert frames[1].empty
@@ -159,3 +166,37 @@ def test_annual_finance_plots_keep_years_after_all_buyouts(tmp_path):
                     plot_flood_damage_by_group_from_tract):
         plotter(finance, root)
     assert len(list(root.rglob("*.png"))) == 3
+
+
+def test_baseline_worst_comparison_reads_combined_finance(tmp_path, monkeypatch):
+    from matplotlib.axes import Axes
+
+    baseline = [1_000_000, 2_000_000, 3_000_000, 4_000_000]
+    worst = [2_000_000, 5_000_000, 6_000_000, 12_000_000]
+    for scenario, (owner_payout, renter_payout, owner_gross, renter_gross) in [
+        ("baseline", baseline), ("worst", worst),
+    ]:
+        finance = tmp_path / scenario / "finance"
+        finance.mkdir(parents=True)
+        pd.DataFrame({
+            "year": [2011, 2021],
+            "payout_total_usd": owner_payout + renter_payout,
+            "owner_payout_total_usd": owner_payout, "renter_payout_total_usd": renter_payout,
+            "gross_total_usd": owner_gross + renter_gross,
+            "owner_gross_total_usd": owner_gross, "renter_gross_total_usd": renter_gross,
+        }).to_csv(finance / "finance_tract_all_years.csv", index=False)
+
+    bar = Axes.bar
+    heights = []
+
+    def track_heights(ax, x, height, *args, **kwargs):
+        heights.append(list(height))
+        return bar(ax, x, height, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "bar", track_heights)
+    plots.plot_baseline_vs_worst_comparison(
+        tmp_path / "baseline", tmp_path / "worst", tmp_path / "figures",
+    )
+    assert heights == [[1, 3], [1, 3], [2, 3], [2, 3]]
+    figure = tmp_path / "figures" / "baseline_vs_worst_comparison.png"
+    assert figure.read_bytes().startswith(b"\x89PNG")

@@ -11,6 +11,7 @@ UPDATE (beautified + 10× finer bins + overflow bins):
 """
 
 from __future__ import annotations
+import json
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Sequence, Tuple, List
 import numpy as np
@@ -1118,8 +1119,7 @@ def _load_finance_household_years(fin_dir: Path) -> list[pd.DataFrame]:
 
 def _load_finance_tract_years(fin_dir: Path) -> list[pd.DataFrame]:
     """
-    Load tract-level finance data (finance_tract_*.csv) as a fallback when
-    household data is not available (e.g., in summary/minimal output modes).
+    Load tract finance from annual files or the compact cross-year table.
     
     Returns a list of DataFrames with '__year' column added for consistency.
     """
@@ -1140,14 +1140,30 @@ def _load_finance_tract_years(fin_dir: Path) -> list[pd.DataFrame]:
             out.append(df)
         except Exception:
             continue
+    if out:
+        return out
+
+    combined = fin_dir / "finance_tract_all_years.csv"
+    if not combined.is_file():
+        return []
+    table = pd.read_csv(combined, dtype={"tract_geoid": str})
+    annual = {int(year): part.copy() for year, part in table.groupby("year")}
+    manifest = fin_dir.parent / "exposure_manifest.json"
+    years = set(annual)
+    if manifest.is_file():
+        metadata = json.loads(manifest.read_text(encoding="utf-8"))
+        years.update(map(int, metadata["source_year_by_year"]))
+    for year in sorted(years):
+        df = annual.get(year, table.iloc[:0].copy())
+        df["__year"] = year
+        df.attrs["year"] = year
+        out.append(df)
     return out
 
 
-def _has_readable_finance_csv(fin_dir: Path, pattern: str, *, exclude_all_years: bool = False) -> bool:
+def _has_readable_finance_csv(fin_dir: Path, pattern: str) -> bool:
     """Probe finance availability without loading detailed household rows."""
     files = sorted(Path(fin_dir).glob(pattern))
-    if exclude_all_years:
-        files = [path for path in files if "all_years" not in path.stem.lower()]
     for path in files:
         try:
             if len(pd.read_csv(path, nrows=0).columns):
@@ -2067,18 +2083,18 @@ def plot_action_shares_owner_renter_separate_panels(
     # ---------- 逐年檔（箱型圖來源） ----------
     files = sorted(decisions_dir.glob("action_share_owner_renter_tract_[0-9][0-9][0-9][0-9].csv"))
     if not files:
-        return
+        combined = decisions_dir / "action_share_owner_renter_tract_all_years.csv"
+        if combined.is_file():
+            files = [combined]
 
     year_tables: dict[int, pd.DataFrame] = {}
     for f in files:
         try:
             df = pd.read_csv(f)
-            yvals = pd.to_numeric(df.get("year"), errors="coerce").dropna().unique()
-            if len(yvals) == 0:
+            if "year" not in df:
                 continue
-            y = int(yvals[0])
-            # ✅ 不再排除 2011
-            year_tables[y] = df
+            for year, table in df.groupby(pd.to_numeric(df["year"], errors="coerce")):
+                year_tables[int(year)] = table
         except Exception:
             continue
     if not year_tables:
@@ -2386,9 +2402,12 @@ def plot_action_counts_stacked_from_split(
     from matplotlib.lines import Line2D
 
     files = sorted(decisions_dir.glob("action_share_owner_renter_tract_[0-9][0-9][0-9][0-9].csv"))
-    if not files: 
-        print("[stacked] No input files under", decisions_dir); 
-        return
+    if not files:
+        combined = decisions_dir / "action_share_owner_renter_tract_all_years.csv"
+        if not combined.is_file():
+            print("[stacked] No input files under", decisions_dir)
+            return
+        files = [combined]
 
     rows = []
     owner_den_name_seen, renter_den_name_seen = None, None
@@ -3421,9 +3440,7 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
     
     # ======== Check data availability ========
     has_household_data = _has_readable_finance_csv(fin_dir, "finance_households_*.csv")
-    has_tract_data = _has_readable_finance_csv(
-        fin_dir, "finance_tract_*.csv", exclude_all_years=True
-    )
+    has_tract_data = _has_readable_finance_csv(fin_dir, "finance_tract_*.csv")
     
     if has_household_data:
         # Full household-level plots
@@ -3547,32 +3564,12 @@ def plot_baseline_vs_worst_comparison(baseline_dir: Path, worst_dir: Path,
     late_years = range(2017, 2024)   # 2017-2023
     
     def load_finance_data(scenario_dir):
-        """Load and aggregate finance data."""
-        fin_dir = scenario_dir / "finance"
-        if not fin_dir.exists():
-            return None
-        
-        files = list(fin_dir.glob("finance_tract_*.csv"))
-        if not files:
-            return None
-        
-        dfs = []
-        for f in files:
-            if 'all_years' in f.name:
-                continue
-            try:
-                df = pd.read_csv(f)
-                # Extract year from filename
-                import re
-                match = re.search(r'(\d{4})', f.name)
-                if match:
-                    df['year'] = int(match.group(1))
-                    dfs.append(df)
-            except Exception:
-                pass
-        
-        return pd.concat(dfs, ignore_index=True) if dfs else None
-    
+        tables = _load_finance_tract_years(scenario_dir / "finance")
+        populated = [
+            table.assign(year=table.attrs["year"]) for table in tables if not table.empty
+        ]
+        return pd.concat(populated, ignore_index=True) if populated else None
+
     # Load data
     baseline_fin = load_finance_data(baseline_dir)
     worst_fin = load_finance_data(worst_dir)
@@ -3603,19 +3600,17 @@ def plot_baseline_vs_worst_comparison(baseline_dir: Path, worst_dir: Path,
                 damage = sub[col].sum()
                 break
         
-        # Owner/Renter specific if available
-        owner_payout = sub['payout_owner'].sum() if 'payout_owner' in sub.columns else payout * 0.6
-        renter_payout = sub['payout_renter'].sum() if 'payout_renter' in sub.columns else payout * 0.4
-        owner_damage = sub['damage_owner'].sum() if 'damage_owner' in sub.columns else damage * 0.6
-        renter_damage = sub['damage_renter'].sum() if 'damage_renter' in sub.columns else damage * 0.4
-        
+        def total(primary, legacy, fallback):
+            column = next((name for name in (primary, legacy) if name in sub), None)
+            return sub[column].sum() if column is not None else fallback
+
         return {
-            'payout_owner': owner_payout,
-            'payout_renter': renter_payout,
-            'damage_owner': owner_damage,
-            'damage_renter': renter_damage,
+            'payout_owner': total('owner_payout_total_usd', 'payout_owner', payout * 0.6),
+            'payout_renter': total('renter_payout_total_usd', 'payout_renter', payout * 0.4),
+            'damage_owner': total('owner_gross_total_usd', 'damage_owner', damage * 0.6),
+            'damage_renter': total('renter_gross_total_usd', 'damage_renter', damage * 0.4),
         }
-    
+
     # Calculate for early and late periods
     b_early = calc_metrics(baseline_fin, early_years)
     b_late = calc_metrics(baseline_fin, late_years)

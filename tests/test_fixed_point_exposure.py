@@ -127,11 +127,20 @@ def test_rejects_invalid_core_payload(tmp_path, mutation, message):
         load_fixed_exposure(_write(tmp_path, [row]), [2011, 2012])
 
 
-def test_rejects_inconsistent_shared_point_payload(tmp_path):
+@pytest.mark.parametrize(
+    ("depth_a", "status_a", "depth_b", "status_b"),
+    [
+        (0.0, "valid", 2.0, "valid"),
+        (0.0, "valid", None, "raster_nodata"),
+        (None, "outside_extent", None, "raster_nodata"),
+    ],
+)
+def test_rejects_inconsistent_shared_point_payload(tmp_path, depth_a, status_a, depth_b, status_b):
     rows = [_row(1, point="NSI26:shared"), _row(2, point="NSI26:shared")]
     rows[1]["unit_id"] = "NSI26:shared/2"
     rows[1]["longitude"] = rows[0]["longitude"]
-    rows[1]["depth_m_2012"] = 2.0
+    rows[0].update(depth_m_2012=depth_a, depth_status_2012=status_a)
+    rows[1].update(depth_m_2012=depth_b, depth_status_2012=status_b)
     with pytest.raises(ValueError, match="inconsistent point-year payload"):
         load_fixed_exposure(_write(tmp_path, rows), [2011, 2012])
 

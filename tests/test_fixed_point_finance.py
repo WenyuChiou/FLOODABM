@@ -154,16 +154,18 @@ def test_total_buyout_writes_header_complete_empty_year_and_keeps_realized_actio
     assert {"tract_geoid", "owner_n_BP", "renter_n_RL_attempted", "renter_n_RL"} <= set(shares.columns)
 
 
-def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path):
+@pytest.mark.parametrize("scenario", ["baseline", "worst"])
+def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path, scenario):
     config = _fixture_config(tmp_path)
-    for mode in ("summary", "full"):
+    for mode in ("summary", "minimal", "full"):
         root = tmp_path / mode
         main.main([
-            "--config", str(config), "--scenario", "baseline", "--decision-seed", "923",
+            "--config", str(config), "--scenario", scenario, "--decision-seed", "923",
             "--no-plots", "--output-mode", mode, "--out-root", str(root),
         ])
-    summary = tmp_path / "summary" / "baseline" / "baseline"
-    full = tmp_path / "full" / "baseline" / "baseline"
+    summary = tmp_path / "summary" / "baseline" / scenario
+    minimal = tmp_path / "minimal" / "baseline" / scenario
+    full = tmp_path / "full" / "baseline" / scenario
     assert not list((summary / "states").glob("*.csv"))
     assert not list((summary / "finance").glob("finance_households_*.csv"))
     assert not list((summary / "decisions").glob("decisions_mgmix_*.csv"))
@@ -175,10 +177,20 @@ def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path):
         "decisions/action_share_owner_renter_tract_all_years.csv",
         "vulnerability/flood_damage/flood_damage_tract_ALL_years.csv",
     ):
-        assert pd.read_csv(summary / relative, dtype={"tract_geoid": str})["tract_geoid"].unique().tolist() == [
-            "09001000100",
-        ]
+        expected = pd.read_csv(summary / relative, dtype={"tract_geoid": str})
+        actual = pd.read_csv(minimal / relative, dtype={"tract_geoid": str})
+        assert expected["tract_geoid"].unique().tolist() == ["09001000100"]
+        pd.testing.assert_frame_equal(actual, expected, rtol=1e-12, atol=1e-9)
 
+    assert {p.relative_to(minimal).as_posix() for p in minimal.rglob("*.csv")} == {
+        "finance/finance_tract_all_years.csv",
+        "decisions/action_share_owner_renter_tract_all_years.csv",
+        "vulnerability/flood_damage/flood_damage_tract_ALL_years.csv",
+        "decisions/action_panel_counts.csv",
+        "tp_traj.csv",
+        "flood_years_by_tract.csv",
+        "exposure_coverage.csv",
+    }
     assert list((full / "finance").glob("finance_households_*.csv"))
     for path in (summary / "finance").glob("finance_tract_*.csv"):
         assert path.read_bytes() == (full / "finance" / path.name).read_bytes()

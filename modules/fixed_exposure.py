@@ -353,12 +353,15 @@ def _validate_depth_payload(
         payload = pd.DataFrame(
             {"point": raw["exposure_point_id"], "depth": depth, "status": status}
         )
-        conflicts = payload.groupby("point").agg(
-            depth_count=("depth", lambda x: x.fillna(np.inf).nunique()),
-            status_count=("status", "nunique"),
+        # Count blanks as a distinct value so a valid depth and a blank conflict.
+        conflicts = (
+            payload.groupby("point")[["depth", "status"]]
+            .nunique(dropna=False)
+            .gt(1)
+            .any(axis=1)
         )
-        if conflicts[["depth_count", "status_count"]].gt(1).any(axis=None):
-            bad = conflicts.index[conflicts.gt(1).any(axis=1)].tolist()[:5]
+        if conflicts.any():
+            bad = conflicts.index[conflicts].tolist()[:5]
             raise ValueError(f"inconsistent point-year payload for {year}: {bad}")
         first = payload.drop_duplicates("point").set_index("point")
         lookup[year] = first["depth"]

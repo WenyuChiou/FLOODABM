@@ -169,13 +169,15 @@ def apply_fixed_point_actions(
     slot_point = slots.set_index("unit_id")["exposure_point_id"].to_dict()
     renter_mask = st["group"].astype(str).str.lower().eq("renter")
     occupied: dict[Any, Any] = {}
-    for _, renter in st.loc[renter_mask].iterrows():
-        unit_id = renter.get("unit_id", pd.NA)
-        if pd.isna(unit_id) or unit_id not in slot_point:
-            continue
-        if unit_id in occupied:
-            raise ValueError(f"rental unit {unit_id!r} is occupied by multiple active renters")
-        occupied[unit_id] = renter["i"]
+    if slot_point and "unit_id" in st.columns:
+        for unit_id, household_id in st.loc[renter_mask, ["unit_id", "i"]].itertuples(
+            index=False, name=None,
+        ):
+            if pd.isna(unit_id) or unit_id not in slot_point:
+                continue
+            if unit_id in occupied:
+                raise ValueError(f"rental unit {unit_id!r} is occupied by multiple active renters")
+            occupied[unit_id] = household_id
     free_by_point: dict[Any, set[Any]] = {}
     for unit_id, point_id in slot_point.items():
         if unit_id not in occupied:

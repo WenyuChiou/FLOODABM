@@ -74,10 +74,8 @@ def fixed_action_panel_row(
     }
 
 
-def save_action_shares(
-    dec: pd.DataFrame, STATE_NEXT: pd.DataFrame, year: int, DEC_DIR: Path
-) -> None:
-    """Compute and save per-tract action shares + EH coverage."""
+def action_shares(dec: pd.DataFrame, STATE_NEXT: pd.DataFrame) -> pd.DataFrame:
+    """Compute per-tract action shares and elevation coverage."""
     action_columns = ["year", "tract_geoid", "group", "action"]
     actions = dec[action_columns]
     if "action_realized" in dec:
@@ -91,10 +89,7 @@ def save_action_shares(
                 columns += [f"{group}_n_{action}", f"{group}_share_{action}"]
         if "RL_attempted" in dec:
             columns.append("renter_n_RL_attempted")
-        pd.DataFrame(columns=columns + ["eh_coverage_owner_cum"]).to_csv(
-            DEC_DIR / f"action_share_owner_renter_tract_{year}.csv", index=False, encoding="utf-8-sig",
-        )
-        return
+        return pd.DataFrame(columns=columns + ["eh_coverage_owner_cum"])
     split_tbl = _action_share_owner_renter_by_tract(actions)
     if "RL_attempted" in dec:
         attempts = dec.assign(tract_geoid=dec["tract_geoid"].astype(str)).groupby(
@@ -113,7 +108,13 @@ def save_action_shares(
     cov["eh_coverage_owner_cum"] = (cov["eh_covered"] / cov["n_owner"]).fillna(0.0)
     split_tbl = split_tbl.merge(cov[["tract_geoid","eh_coverage_owner_cum"]], on="tract_geoid", how="left")
     split_tbl["eh_coverage_owner_cum"] = split_tbl["eh_coverage_owner_cum"].fillna(0.0)
-    split_tbl.to_csv(DEC_DIR / f"action_share_owner_renter_tract_{year}.csv", index=False, encoding="utf-8-sig")
+    return split_tbl
+
+
+def save_action_shares(
+    table: pd.DataFrame, year: int, decisions_dir: Path,
+) -> None:
+    table.to_csv(decisions_dir / f"action_share_owner_renter_tract_{year}.csv", index=False, encoding="utf-8-sig")
 
 
 def append_tp_trajectory(
@@ -195,6 +196,7 @@ def save_next_year_state(
 def handle_no_action_year(
     STATE: pd.DataFrame, year: int, DEC_DIR: Path, tp_rows: list[dict], TRACT_PSY: pd.DataFrame | None,
     *, save_detail: bool = True, include_annual_counts: bool = False,
+    action_tables: list[pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
     """Create placeholder decisions/splits for NO_ACTION mode and return dec_prev."""
     dec = pd.DataFrame({
@@ -209,8 +211,11 @@ def handle_no_action_year(
 
     if include_annual_counts:
         # A no-action year still has an active population and actual denominators.
-        shares = dec.assign(year=year, action="DN")
-        save_action_shares(shares, STATE, year, DEC_DIR)
+        shares = action_shares(dec.assign(year=year, action="DN"), STATE)
+        if action_tables is None:
+            save_action_shares(shares, year, DEC_DIR)
+        else:
+            action_tables.append(shares)
         return dec[["i", "has_FI"]].sort_values("i").reset_index(drop=True)
 
     split_tbl = pd.DataFrame({"tract_geoid": sorted(set(STATE["tract_geoid"].astype(str)))})

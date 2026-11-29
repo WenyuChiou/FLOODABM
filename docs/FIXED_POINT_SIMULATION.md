@@ -19,8 +19,8 @@ hazard:
 Relative fixed-point household and rental slot paths are resolved against the YAML's directory. Both backfill settings must be false. Use one positive, fixed increment for one-time EH. The configuration shipped for the legacy benchmark sets this increment to 5 ft. Keep the SFHA-aware decision configuration to use the geographic flag in insurance choices.
 
 ```bash
-python main.py --config path/to/fixed_point.yaml --scenario baseline --decision-seed 90001 --output-mode summary --out-root ../point-run --no-plots
-python main.py --config path/to/fixed_point.yaml --scenario worst --decision-seed 90001 --output-mode summary --out-root ../point-run --no-plots
+python main.py --config path/to/fixed_point.yaml --scenario baseline --decision-seed 90001 --output-mode minimal --out-root ../point-run --no-plots
+python main.py --config path/to/fixed_point.yaml --scenario worst --decision-seed 90001 --output-mode minimal --out-root ../point-run --no-plots
 ```
 
 Use a fresh output directory for each scenario. Run `baseline` and `worst` with the same inputs and seed when comparing them. Fixed-point `--wrr-flood-order` replays the source-year permutation over the full 2011–2023 span. Archived S4 runs require the released benchmark configuration.
@@ -45,11 +45,15 @@ Detailed finance records include simulation year, raster-source year, point dept
 
 ## Compact output and plots
 
-Fixed-point runs default to `summary`. This writes annual tract finance,
-annual tract decision and damage tables, panel counts, TP and coverage reports.
-It omits household finance, household decisions, and both sets of household
-state snapshots. Use `--output-mode full` for household audit trails, premium
-histograms, or loss attribution by policy thresholds.
+Use `--output-mode minimal` for repeated fixed-point runs and payout diagnostics.
+It writes one cross-year table each for tract finance, damages and actions, plus
+the action panel, TP, flood triggers, coverage and run manifests. The
+`finance/finance_tract_all_years.csv` file includes payout, policy and claim counts
+by tract and year.
+
+The default `summary` mode additionally writes separate annual tract finance,
+decision and damage files. Use `full` for household audit trails, premium
+histograms and loss attribution by policy thresholds.
 
 Output aggregation runs even with `--no-plots`. Regenerate supported figures
 without rerunning the simulation:

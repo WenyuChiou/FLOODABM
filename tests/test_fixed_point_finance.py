@@ -77,6 +77,13 @@ def test_fixed_point_cli_uses_event_location_and_policy_until_year_end(tmp_path,
             "--out-root", str(output),
         ])
     assert invoked == 3
+    worst_dec = output / "baseline" / "worst" / "decisions"
+    counts = pd.read_csv(worst_dec / "action_share_owner_renter_tract_all_years.csv")
+    assert counts["year"].tolist() == [2011, 2012, 2013]
+    assert counts["owner_n_DN"].tolist() == [2, 2, 2]
+    assert counts["renter_n_DN"].tolist() == [2, 2, 2]
+    assert counts["owner_N_total"].tolist() == [2, 2, 2]
+    assert counts["renter_N_total"].tolist() == [2, 2, 2]
     baseline = output / "baseline" / "baseline"
     worst = output / "baseline" / "worst"
 

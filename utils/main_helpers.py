@@ -194,7 +194,7 @@ def save_next_year_state(
 
 def handle_no_action_year(
     STATE: pd.DataFrame, year: int, DEC_DIR: Path, tp_rows: list[dict], TRACT_PSY: pd.DataFrame | None,
-    *, save_detail: bool = True,
+    *, save_detail: bool = True, include_annual_counts: bool = False,
 ) -> pd.DataFrame:
     """Create placeholder decisions/splits for NO_ACTION mode and return dec_prev."""
     dec = pd.DataFrame({
@@ -206,6 +206,12 @@ def handle_no_action_year(
     })
     if save_detail:
         dec.to_csv(DEC_DIR / f"decisions_mgmix_{year}.csv", index=False, encoding="utf-8-sig")
+
+    if include_annual_counts:
+        # A no-action year still has an active population and actual denominators.
+        shares = dec.assign(year=year, action="DN")
+        save_action_shares(shares, STATE, year, DEC_DIR)
+        return dec[["i", "has_FI"]].sort_values("i").reset_index(drop=True)
 
     split_tbl = pd.DataFrame({"tract_geoid": sorted(set(STATE["tract_geoid"].astype(str)))})
     for col in [

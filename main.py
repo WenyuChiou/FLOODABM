@@ -946,7 +946,10 @@ def run_single_scenario(
         else:
             # NO_ACTION mode
             print(f"[year {y}] NO_ACTION mode — decisions/TP skipped, finance gating off")
-            dec_prev = handle_no_action_year(STATE, y, DEC_DIR, tp_rows, None, save_detail=save_fixed_detail)
+            dec_prev = handle_no_action_year(
+                STATE, y, DEC_DIR, tp_rows, None,
+                save_detail=save_fixed_detail, include_annual_counts=fixed_point,
+            )
             if fixed_point:
                 action_panel_rows.append(fixed_action_panel_row(y, None, STATE, active=STATE))
 

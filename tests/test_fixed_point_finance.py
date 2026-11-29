@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +47,21 @@ def _fixture_config(tmp_path):
     path = tmp_path / "point.yaml"
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
     return path
+
+
+def test_fixed_point_defaults_to_aggregate_output(tmp_path, monkeypatch):
+    config = _fixture_config(tmp_path)
+    settings = yaml.safe_load(config.read_text(encoding="utf8"))
+    settings.pop("output", None)
+    config.write_text(yaml.safe_dump(settings), encoding="utf8")
+    monkeypatch.delenv("FLOODABM_OUTPUT_MODE", raising=False)
+    out = tmp_path / "default"
+    main.main(["--config", str(config), "--scenario", "baseline", "--out-root", str(out)])
+    run = out / "baseline" / "baseline"
+    assert json.loads((run / "output_summary.json").read_text())["mode"] == "minimal"
+    assert sorted(path.name for path in (run / "finance").glob("*.csv")) == ["finance_tract_all_years.csv"]
+    assert not (run / "states").exists()
+    assert not (run / "visualization").exists()
 
 
 def test_fixed_point_cli_uses_event_location_and_policy_until_year_end(tmp_path, monkeypatch):
@@ -144,7 +160,10 @@ def test_total_buyout_writes_header_complete_empty_year_and_keeps_realized_actio
         ),
     )
     out = tmp_path / "result"
-    main.main(["--config", str(config), "--scenario", "baseline", "--no-plots", "--out-root", str(out)])
+    main.main([
+        "--config", str(config), "--scenario", "baseline", "--output-mode", "summary",
+        "--no-plots", "--out-root", str(out),
+    ])
     run = out / "baseline" / "baseline"
     annual = pd.read_csv(run / "finance" / "finance_tract_2012.csv")
     assert annual.empty

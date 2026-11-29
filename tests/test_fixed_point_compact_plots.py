@@ -200,3 +200,13 @@ def test_baseline_worst_comparison_reads_combined_finance(tmp_path, monkeypatch)
     assert heights == [[1, 3], [1, 3], [2, 3], [2, 3]]
     figure = tmp_path / "figures" / "baseline_vs_worst_comparison.png"
     assert figure.read_bytes().startswith(b"\x89PNG")
+
+
+def test_tp_plots_render_with_remapped_flood_years(tmp_path):
+    tp = pd.DataFrame({
+        "year": [2011, 2012], "tract_geoid": ["09001000100"] * 2,
+        "TP_owner": [0.3, 0.4], "TP_renter": [0.5, 0.55],
+    })
+    plots.plot_tp_outputs(tp, tmp_path, severe_years=(2012,))
+    assert (tmp_path / "action/tp_tract_heatmap.png").is_file()
+    assert (tmp_path / "action/tp_boxplot_by_year.png").is_file()

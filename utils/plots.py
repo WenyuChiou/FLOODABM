@@ -184,18 +184,20 @@ def _plot_area_change(tp_traj: pd.DataFrame, col: str, title: str, out_path: Pat
     fig.tight_layout(); fig.savefig(out_path); plt.close(fig)
 
 
-def plot_tp_outputs(tp_traj: pd.DataFrame, fig_root: Path) -> None:
+def plot_tp_outputs(
+    tp_traj: pd.DataFrame, fig_root: Path, *, severe_years: tuple[int, ...] = (2011, 2014, 2021),
+) -> None:
     sub = _ensure_fig_dirs(fig_root)
     _plot_median_iqr(tp_traj, "TP_owner",  "TP (Owner) — Median ± IQR (after-update)",  sub["action"] / "owner_tp_median_iqr.png")
     _plot_median_iqr(tp_traj, "TP_renter", "TP (Renter) — Median ± IQR (after-update)", sub["action"] / "renter_tp_median_iqr.png")
     _plot_area_change(tp_traj, "TP_owner",  "ΔTP (Owner) — Mean with central 80% band",  sub["action"] / "owner_tp_change_area.png")
     _plot_area_change(tp_traj, "TP_renter", "ΔTP (Renter) — Mean with central 80% band", sub["action"] / "renter_tp_change_area.png")
     # New tract-level TP plots
-    _plot_tp_heatmap(tp_traj, sub["action"] / "tp_tract_heatmap.png")
-    _plot_tp_boxplot_by_year(tp_traj, sub["action"] / "tp_boxplot_by_year.png")
+    _plot_tp_heatmap(tp_traj, sub["action"] / "tp_tract_heatmap.png", severe_years)
+    _plot_tp_boxplot_by_year(tp_traj, sub["action"] / "tp_boxplot_by_year.png", severe_years)
 
 
-def _plot_tp_heatmap(tp_traj: pd.DataFrame, out_path: Path) -> None:
+def _plot_tp_heatmap(tp_traj: pd.DataFrame, out_path: Path, severe_years: tuple[int, ...]) -> None:
     """Plot tract-level TP (Threat Perception) heatmap over time."""
     if tp_traj is None or tp_traj.empty:
         return
@@ -220,7 +222,6 @@ def _plot_tp_heatmap(tp_traj: pd.DataFrame, out_path: Path) -> None:
     ax.set_title("TP (Threat Perception) by Tract and Year", fontsize=14, fontweight="bold")
     
     # Mark severe years
-    severe_years = [2011, 2014, 2021]
     for sy in severe_years:
         if sy in pivot.columns:
             idx = list(pivot.columns).index(sy)
@@ -233,7 +234,7 @@ def _plot_tp_heatmap(tp_traj: pd.DataFrame, out_path: Path) -> None:
     print(f"Saved {out_path.name}")
 
 
-def _plot_tp_boxplot_by_year(tp_traj: pd.DataFrame, out_path: Path) -> None:
+def _plot_tp_boxplot_by_year(tp_traj: pd.DataFrame, out_path: Path, severe_years: tuple[int, ...]) -> None:
     """Plot TP (Threat Perception) distribution boxplot by year with owner/renter comparison."""
     if tp_traj is None or tp_traj.empty:
         return
@@ -260,7 +261,7 @@ def _plot_tp_boxplot_by_year(tp_traj: pd.DataFrame, out_path: Path) -> None:
     ax.tick_params(axis="x", rotation=45)
 
     # Mark severe years
-    severe_idx = [years.index(y) + 1 for y in [2011, 2014, 2021] if y in years]
+    severe_idx = [years.index(y) + 1 for y in severe_years if y in years]
     for idx in severe_idx:
         ax.axvline(idx, color="red", alpha=0.2, linewidth=8)
 
@@ -546,7 +547,7 @@ def _shade_year_bars(ax, years, severe_years, *, half_width=0.48,
                        color=color, alpha=alpha, zorder=0)
 
 
-def _read_damage_all_tables(fig_root: Path):
+def _read_damage_all_tables(fig_root: Path, *, run_dir: Path | None = None):
     """
     Read data from single file flood_damage_tract_ALL_years.csv, and return
     (owner_df, renter_df, both_df) three long tables, each containing columns:
@@ -563,16 +564,15 @@ def _read_damage_all_tables(fig_root: Path):
       2) <fig_root>/../vulnerability/flood_damage/
     """
     # Possible file locations
-    cands = [
-        fig_root / "vulnerability" / "flood_damage" / "flood_damage_tract_ALL_years.csv",
-        fig_root.parent / "vulnerability" / "flood_damage" / "flood_damage_tract_ALL_years.csv",
-    ]
+    damage_file = Path("vulnerability/flood_damage/flood_damage_tract_ALL_years.csv")
+    roots = [run_dir] if run_dir is not None else [fig_root, fig_root.parent]
+    cands = [root / damage_file for root in roots]
     p = next((x for x in cands if x.exists()), None)
     if p is None:
         empty = pd.DataFrame(columns=["year", "tract_geoid", "damage_usd"])
         return empty.copy(), empty.copy(), empty.copy()
 
-    df = pd.read_csv(p)
+    df = pd.read_csv(p, dtype={"tract_geoid": str})
 
     # ---- Column normalization ----
     # year
@@ -657,8 +657,9 @@ def plot_flood_damage_by_year_box_from_all(fig_root: Path,
                                            drop_years=(),
                                            severe_years=(2011, 2014, 2021),
                                            show_rate: bool = False,
-                                           poster: bool = False) -> None:
-    owner_all, renter_all, both_all = _read_damage_all_tables(fig_root)
+                                           poster: bool = False,
+                                           *, run_dir: Path | None = None) -> None:
+    owner_all, renter_all, both_all = _read_damage_all_tables(fig_root, run_dir=run_dir)
     if owner_all.empty and renter_all.empty and both_all.empty:
         return
 
@@ -921,12 +922,13 @@ def plot_flood_damage_per_household(fig_root: Path, fin_dir: Path,
                                     drop_years=(),
                                     severe_years=(2011, 2014, 2021),
                                     include_both: bool = False,
-                                    poster: bool = False) -> None:
+                                    poster: bool = False,
+                                    *, run_dir: Path | None = None) -> None:
     """
     (a) Homeowner、(b) Renter 的『每戶平均 flood damage (USD/HH)』。
     若 include_both=True，則加上 (c) Both 面板（預設不加）。
     """
-    owner_all, renter_all, both_all = _read_damage_all_tables(fig_root)
+    owner_all, renter_all, both_all = _read_damage_all_tables(fig_root, run_dir=run_dir)
     if owner_all.empty and renter_all.empty and both_all.empty:
         return
 
@@ -1117,15 +1119,15 @@ def _load_finance_household_years(fin_dir: Path) -> list[pd.DataFrame]:
     return out
 
 
-def _load_finance_tract_years(fin_dir: Path) -> list[pd.DataFrame]:
+def _load_finance_tract_years(fin_dir: Path, *, prefer_aggregate: bool = False) -> list[pd.DataFrame]:
     """
     Load tract finance from annual files or the compact cross-year table.
     
     Returns a list of DataFrames with '__year' column added for consistency.
     """
-    files = sorted(fin_dir.glob("finance_tract_*.csv"))
-    # Exclude the aggregated file
-    files = [f for f in files if 'all_years' not in f.stem.lower()]
+    combined = fin_dir / "finance_tract_all_years.csv"
+    files = [] if prefer_aggregate and combined.is_file() else sorted(fin_dir.glob("finance_tract_*.csv"))
+    files = [path for path in files if path != combined]
     out = []
     for f in files:
         try:
@@ -1143,7 +1145,6 @@ def _load_finance_tract_years(fin_dir: Path) -> list[pd.DataFrame]:
     if out:
         return out
 
-    combined = fin_dir / "finance_tract_all_years.csv"
     if not combined.is_file():
         return []
     table = pd.read_csv(combined, dtype={"tract_geoid": str})
@@ -2385,6 +2386,7 @@ def plot_action_counts_stacked_from_split(
     owner_actions: tuple[str, ...] = ("FI","EH","BP","DN"),
     renter_actions: tuple[str, ...] = ("FI","RL","DN"),
     dpi: int = 300,
+    analysis_dir: Path | None = None,
 ) -> None:
     """
     Paper-ready stacked bars normalized by 2011 group size.
@@ -2499,7 +2501,7 @@ def plot_action_counts_stacked_from_split(
     debug = yearly.copy()
     for i,a in enumerate(owner_actions):  debug[f"owner_{a}_vs_2011"]  = M_owner[i]
     for i,a in enumerate(renter_actions): debug[f"renter_{a}_vs_2011"] = M_renter[i]
-    out_dbg = fig_root / "decisions" / "_debug_stacked_from_split_yearly_with2011_paper.csv"
+    out_dbg = (analysis_dir or fig_root / "decisions") / "_debug_stacked_from_split_yearly_with2011_paper.csv"
     out_dbg.parent.mkdir(parents=True, exist_ok=True)
     debug.to_csv(out_dbg, index=False, encoding="utf-8-sig")
 
@@ -2561,7 +2563,8 @@ def plot_action_panels_share_and_counts(
     renter_actions: tuple[str, ...] = ("FI", "RL", "DN"),
     dpi: int = 300,
     show_counts: bool = False,
-    severe_years=(2011, 2014, 2021)
+    severe_years=(2011, 2014, 2021),
+    analysis_dir: Path | None = None,
 ) -> None:
     """
     Plots action shares with cumulative status tracking for Owners.
@@ -2638,7 +2641,7 @@ def plot_action_panels_share_and_counts(
             return
 
     # Debug output is identical for compact and household inputs.
-    debug_dir = fig_root / "decisions"
+    debug_dir = analysis_dir or fig_root / "decisions"
     debug_dir.mkdir(parents=True, exist_ok=True)
     df_own.to_csv(debug_dir / "_debug_action_shares_owners_cumulative.csv", index=False)
 
@@ -2906,12 +2909,12 @@ def _load_action_panel_household_counts(
 # ======================= Tract-based fallback plots =======================
 
 def plot_cumulative_payout_from_tract(fin_dir: Path, fig_root: Path,
-                                       severe_years=(2011, 2014, 2021)) -> None:
+                                       severe_years=(2011, 2014, 2021), *, prefer_aggregate: bool = False) -> None:
     """
     Plot cumulative payout using tract-level finance data.
     This is a fallback when household data is not available (summary/minimal mode).
     """
-    tables = _load_finance_tract_years(fin_dir)
+    tables = _load_finance_tract_years(fin_dir, prefer_aggregate=prefer_aggregate)
     if not tables:
         print("[info] No tract finance data available for cumulative payout plot")
         return
@@ -3065,11 +3068,11 @@ def plot_flood_damage_by_group_from_tract(fin_dir: Path, fig_root: Path,
 
 
 def plot_annual_flood_damage_from_tract(fin_dir: Path, fig_root: Path,
-                                         severe_years=(2011, 2014, 2021)) -> None:
+                                         severe_years=(2011, 2014, 2021), *, prefer_aggregate: bool = False) -> None:
     """
     Plot total annual flood damage using tract data.
     """
-    tables = _load_finance_tract_years(fin_dir)
+    tables = _load_finance_tract_years(fin_dir, prefer_aggregate=prefer_aggregate)
     if not tables:
         print("[info] No tract finance data for annual flood damage plot")
         return
@@ -3424,7 +3427,10 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
                      fin_dir: Path,
                      fig_root: Path,
                      household_hist_for_tracts: Optional[Sequence[str]] = None,
-                     poster: bool = False) -> None:
+                     poster: bool = False, *,
+                     run_dir: Path | None = None, analysis_dir: Path | None = None,
+                     severe_years: tuple[int, ...] = (2011, 2014, 2021),
+                     impact_years: tuple[int, ...] = (2014, 2021)) -> None:
     """
     Centralized entry-point for visuals.
     - Action module (TP): saved under <fig_root>/tp
@@ -3436,7 +3442,7 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
     household-level data is not available (e.g., in summary/minimal output modes).
     """
     # ======== TP (Trust in Policymaker) plots ========
-    plot_tp_outputs(tp_traj, fig_root)
+    plot_tp_outputs(tp_traj, fig_root, severe_years=severe_years)
     
     # ======== Check data availability ========
     has_household_data = _has_readable_finance_csv(fin_dir, "finance_households_*.csv")
@@ -3451,29 +3457,31 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
         
         # Finance timeseries plots (user requested)
         try:
-            plot_fin_cost_owner_renter(fin_dir, fig_root, drop_years=(), severe_years=(2011, 2014, 2021))
+            plot_fin_cost_owner_renter(fin_dir, fig_root, drop_years=(), severe_years=severe_years)
         except Exception as e:
             print(f"[warn] plot_fin_cost_owner_renter failed: {e}")
         
         try:
-            plot_payout_owner_renter(fin_dir, fig_root, drop_years=(), severe_years=(2011, 2014, 2021),
+            plot_payout_owner_renter(fin_dir, fig_root, drop_years=(), severe_years=severe_years,
                                     show_rate=True, rate_ylim=(0, 1.0), poster=poster)
         except Exception as e:
             print(f"[warn] plot_payout_owner_renter failed: {e}")
         
         try:
-            plot_loss_attribution_stacked_percent(fin_dir, fig_root, severe_years=(2011, 2014, 2021))
+            plot_loss_attribution_stacked_percent(fin_dir, fig_root, severe_years=severe_years)
         except Exception as e:
             print(f"[warn] plot_loss_attribution_stacked_percent failed: {e}")
     
     elif has_tract_data:
         # Fallback to tract-level plots
         print("[info] Using tract-level data for finance plots (summary/minimal mode)")
-        plot_fin_cost_owner_renter(fin_dir, fig_root)
-        plot_payout_owner_renter(fin_dir, fig_root, show_rate=True, rate_ylim=(0, 1.0), poster=poster)
-        plot_cumulative_payout_from_tract(fin_dir, fig_root, severe_years=(2011, 2014, 2021))
-        plot_flood_damage_by_group_from_tract(fin_dir, fig_root, severe_years=(2011, 2014, 2021))
-        plot_annual_flood_damage_from_tract(fin_dir, fig_root, severe_years=(2011, 2014, 2021))
+        plot_fin_cost_owner_renter(fin_dir, fig_root, severe_years=severe_years)
+        plot_payout_owner_renter(
+            fin_dir, fig_root, severe_years=severe_years, show_rate=True, rate_ylim=(0, 1.0), poster=poster,
+        )
+        plot_cumulative_payout_from_tract(fin_dir, fig_root, severe_years=severe_years)
+        plot_flood_damage_by_group_from_tract(fin_dir, fig_root, severe_years=severe_years)
+        plot_annual_flood_damage_from_tract(fin_dir, fig_root, severe_years=severe_years)
     else:
         print("[warn] No finance data available for plotting")
     
@@ -3482,23 +3490,25 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
     if decisions_dir.exists() and any(decisions_dir.glob("*.csv")):
         try:
             plot_action_shares_owner_renter_separate_panels(decisions_dir, fig_root,
-                                                            severe_marks=(11, 14, 21))
+                                                            severe_marks=severe_years)
         except Exception as e:
             print(f"[warn] plot_action_shares failed: {e}")
         
         try:
-            plot_action_counts_stacked_from_split(decisions_dir, fig_root, drop_years=())
+            plot_action_counts_stacked_from_split(decisions_dir, fig_root, drop_years=(), analysis_dir=analysis_dir)
         except Exception as e:
             print(f"[warn] plot_action_counts failed: {e}")
         
         try:
-            plot_action_panels_share_and_counts(decisions_dir, fig_root)
+            plot_action_panels_share_and_counts(
+                decisions_dir, fig_root, severe_years=severe_years, analysis_dir=analysis_dir,
+            )
         except Exception as e:
             print(f"[warn] plot_action_panels failed: {e}")
         
         # ======== NEW: Behavioral Analysis Plots ========
         try:
-            plot_fi_by_flood_prone(decisions_dir, fig_root)
+            plot_fi_by_flood_prone(decisions_dir, fig_root, severe_years=severe_years)
         except Exception as e:
             print(f"[warn] plot_fi_by_flood_prone failed: {e}")
         
@@ -3515,7 +3525,7 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
         
         # ======== NEW: Flood Impact CSV for ArcGIS ========
         try:
-            output_flood_impact_csv(decisions_dir, fig_root.parent)
+            output_flood_impact_csv(decisions_dir, analysis_dir or fig_root.parent, flood_years=impact_years)
         except Exception as e:
             print(f"[warn] output_flood_impact_csv failed: {e}")
     else:
@@ -3523,12 +3533,12 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
     
     # ======== Vulnerability/Flood damage plots (from *_ALL.csv files) ========
     try:
-        plot_flood_damage_by_year_box_from_all(fig_root)
+        plot_flood_damage_by_year_box_from_all(fig_root, severe_years=severe_years, run_dir=run_dir)
     except Exception as e:
         print(f"[warn] plot_flood_damage_by_year_box failed: {e}")
     
     try:
-        plot_flood_damage_per_household(fig_root, fin_dir, severe_years=(2011, 2014, 2021))
+        plot_flood_damage_per_household(fig_root, fin_dir, severe_years=severe_years, run_dir=run_dir)
     except Exception as e:
         print(f"[warn] plot_flood_damage_per_household failed: {e}")
     
@@ -3793,6 +3803,7 @@ def output_flood_impact_csv(decisions_dir: Path, output_dir: Path,
     result = result[base_cols + avg_cols + sorted(detail_cols)]
     
     # Save to CSV
+    output_dir.mkdir(parents=True, exist_ok=True)
     out_path = output_dir / "flood_impact_by_tract.csv"
     result.to_csv(out_path, index=False)
     print(f"[OK] Saved: flood_impact_by_tract.csv ({len(result)} tracts)")

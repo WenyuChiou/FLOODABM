@@ -13,6 +13,7 @@ from typing import Any
 
 import pandas as pd
 
+from utils.fixed_point_outputs import ACTIONS, DAMAGE, FINANCE
 from utils.sa_output_manager import SAOutputManager
 
 
@@ -33,6 +34,8 @@ def finalize_and_plot(
     export_excel: bool = True,
     save_tp: bool = True,
     aggregate_yearly: bool = True,
+    fixed_point: bool = False,
+    diagnostic_only: bool = False,
 ) -> None:
     """
     Aggregate per-year outputs and generate plots.
@@ -66,8 +69,14 @@ def finalize_and_plot(
         return
 
     # === Generate plots ===
-    from utils.plots import plot_all_outputs
-    plot_all_outputs(tp_traj, fin_dir, vis_dir)
+    if fixed_point:
+        from utils.fixed_point_outputs import render_fixed_point_plots
+
+        render_fixed_point_plots(output_dir, vis_dir, all_plots=not diagnostic_only)
+    else:
+        from utils.plots import plot_all_outputs
+
+        plot_all_outputs(tp_traj, fin_dir, vis_dir)
 
     # === Optional: scenario comparison figure ===
     if getattr(args, "compare_flood_or", False):
@@ -120,9 +129,9 @@ def save_tract_year_tables(
 ) -> None:
     """Write fixed-point aggregates once under the standard cross-year paths."""
     outputs = {
-        "finance/finance_tract_all_years.csv": finance_tables,
-        "vulnerability/flood_damage/flood_damage_tract_ALL_years.csv": damage_tables,
-        "decisions/action_share_owner_renter_tract_all_years.csv": action_tables,
+        FINANCE: finance_tables,
+        DAMAGE: damage_tables,
+        ACTIONS: action_tables,
     }
     for name, tables in outputs.items():
         if not tables:

@@ -14,13 +14,15 @@ files:
 hazard:
   depths_mode: fixed_point
   coverage_mode: complete_cohort
+output:
+  enable_plots: false
 ```
 
 Relative fixed-point household and rental slot paths are resolved against the YAML's directory. Both backfill settings must be false. Use one positive, fixed increment for one-time EH. The configuration shipped for the legacy benchmark sets this increment to 5 ft. Keep the SFHA-aware decision configuration to use the geographic flag in insurance choices.
 
 ```bash
-python main.py --config path/to/fixed_point.yaml --scenario baseline --decision-seed 90001 --output-mode minimal --out-root ../point-run --no-plots
-python main.py --config path/to/fixed_point.yaml --scenario worst --decision-seed 90001 --output-mode minimal --out-root ../point-run --no-plots
+python main.py --config path/to/fixed_point.yaml --scenario baseline --decision-seed 90001 --out-root ../point-run --no-plots
+python main.py --config path/to/fixed_point.yaml --scenario worst --decision-seed 90001 --out-root ../point-run --no-plots
 ```
 
 Use a fresh output directory for each scenario. Run `baseline` and `worst` with the same inputs and seed when comparing them. Fixed-point `--wrr-flood-order` replays the source-year permutation over the full 2011–2023 span. Archived S4 runs require the released benchmark configuration.
@@ -43,27 +45,42 @@ An optional rental slot CSV has columns `unit_id,exposure_point_id`. These entri
 Detailed finance records include simulation year, raster-source year, point depth, SFHA and event location. Full output provides household-level diagnostics. The `exposure_manifest.json` records cohort mode, year mapping, input hashes, model and RNG settings. Keep it together with the annual finance and decision outputs.
 
 
-## Compact output and plots
+## Output, plots and archives
 
-Use `--output-mode minimal` for repeated fixed-point runs and payout diagnostics.
-It writes one cross-year table each for tract finance, damages and actions, plus
-the action panel, TP, flood triggers, coverage and run manifests. The
-`finance/finance_tract_all_years.csv` file includes payout, policy and claim counts
-by tract and year.
+Fixed-point runs default to `minimal`. Each run writes one tract-year table for
+finance, damage and actions, plus annual action counts, TP, flood triggers,
+coverage and two run metadata files. The finance table includes payout, policy
+and claim counts by tract and year. Action tables record realized actions and
+relocation attempts. `summary` also writes individual annual tables. Use
+`full` for household audits and detailed reports. Grid-depth defaults retain the
+legacy reproduction layout.
 
-The default `summary` mode additionally writes separate annual tract finance,
-decision and damage files. Use `full` for household audit trails, premium
-histograms and loss attribution by policy thresholds.
-
-Output aggregation runs even with `--no-plots`. Regenerate supported figures
-without rerunning the simulation:
+Keep plots off for sweeps using output.enable_plots in the YAML or --no-plots.
+--plots explicitly enables plotting. With minimal output it renders cumulative
+payout and annual total gross flood damage. The replot command can regenerate
+these figures from an existing run or an extracted archive. The optional all
+profile also exports its derived analysis CSVs into analysis/ under the figure
+directory. Reusing the same destination replaces the same named files.
 
 ```bash
 python -m scripts.utilities.plot_fixed_point_run ../point-run/baseline/baseline
+python -m scripts.utilities.plot_fixed_point_run ../point-run/baseline/baseline --profile all --out-dir ../figures/review
 ```
 
-The compact run supports tract and tenure finance plots including payout,
-premium and insured-household OOP, and the action and TP figures. Its action
-panel records realized changes. The annual tract decision file also reports
-attempted rental moves. The legacy reproduction utilities continue to read
-their original benchmark outputs.
+Archive a completed scenario using the same aggregate table names. The ZIP
+records dates through the year mapping, seeds, code revision when available,
+file roles and SHA-256 hashes. The optional --plots-from flag adds the two
+diagnostic PNGs and their source record. ZIP verification checks that the
+figures were rendered from the archived finance table and manifest. The
+extracted folder supports replotting and aggregate analysis. A simulation replay
+requires the original inputs referenced by the run metadata. Store archives
+with the research data because that metadata can name local input paths.
+
+```bash
+python -m scripts.utilities.archive_fixed_point_run create ../point-run/baseline/baseline ../archives/baseline.zip
+python -m scripts.utilities.archive_fixed_point_run verify ../archives/baseline.zip
+```
+
+Existing archive destinations and incomplete runs are rejected. Archives retain
+the original run files in place. With --plots-from, point to a figure directory
+produced by the diagnostic profile.

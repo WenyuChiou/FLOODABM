@@ -1,0 +1,147 @@
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+import main
+from modules.actions import pipeline
+from modules.actions.vuln_for_tp import compute_fixed_point_losses
+from modules.finance import run_finance_for_year
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _fixture_config(tmp_path):
+    geoid = "34031000100"
+    rows = []
+    for i, group, point, depth, sfha, insured in (
+        (4, "renter", "renter-dry", 0.0, 0, 1),
+        (1, "owner", "owner-west", 1.5, 1, 1),
+        (3, "renter", "renter-wet", 1.5, 1, 1),
+        (2, "owner", "owner-east", 1.5, 1, 0),
+    ):
+        row = dict(
+            i=i, i_orig=i, hh_idx_within_group=i, group=group, tract_geoid=geoid,
+            rcv_kUSD=200.0 if group == "owner" else 0.0, contents_kUSD=50.0,
+            elev_ft_total=0.0, eh_done=False, policy_name="", has_FI=insured,
+            inside_SFHA=sfha, exposure_point_id=point, site_id=point, unit_id=f"{point}/1",
+            position_status="assigned_building", location_source="NSI", donor_site_id="",
+            longitude=-74.1 - i / 100.0, latitude=40.9, depth_coverage="all_13_years",
+            **{f"{name}_init": 0.5 for name in ("TP", "CP", "SP", "SC", "PA")},
+        )
+        for year in (2011, 2012, 2013):
+            row[f"depth_m_{year}"] = depth
+            row[f"depth_status_{year}"] = "valid"
+        rows.append(row)
+    pd.DataFrame(rows).to_csv(tmp_path / "initial.csv", index=False)
+    pd.DataFrame({"unit_id": ["renter-dry/2"], "exposure_point_id": ["renter-dry"]}).to_csv(
+        tmp_path / "slots.csv", index=False
+    )
+    config = yaml.safe_load((ROOT / "config/abm_params.yaml").read_text(encoding="utf-8"))
+    config["files"] = {"households": "initial.csv", "rental_slots": "slots.csv"}
+    config["hazard"] = {"depths_mode": "fixed_point", "coverage_mode": "strict"}
+    config["years"]["end"] = 2013
+    path = tmp_path / "point.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    return path
+
+
+def test_fixed_point_cli_uses_event_location_and_policy_until_year_end(tmp_path, monkeypatch):
+    config = _fixture_config(tmp_path)
+    invoked = 0
+
+    def decisions(state, *args, **kwargs):
+        nonlocal invoked
+        invoked += 1
+        actions = {1: "BP", 2: "EH", 3: "RL", 4: "DN"} if invoked == 1 else {}
+        return pd.DataFrame({
+            "action": state["i"].map(actions).fillna("DN"),
+            "ELEV_FT": 0.0,
+            "POLICY_NAME": "",
+        }).reset_index(drop=True)
+
+    def no_legacy(*args, **kwargs):
+        raise AssertionError("fixed-point execution used legacy sampled hazard or relocated SFHA")
+
+    monkeypatch.setattr(main, "sample_event_depths", no_legacy)
+    monkeypatch.setattr(main, "_refresh_sfha_after_relocation", no_legacy)
+    monkeypatch.setattr(main, "ratio_by_tract_from_vuln", no_legacy)
+    monkeypatch.setattr(pipeline, "sequential_decision_fast", decisions)
+
+    output = tmp_path / "output"
+    for scenario in ("baseline", "worst"):
+        main.main([
+            "--config", str(config), "--scenario", scenario, "--no-plots", "--output-mode", "full",
+            "--out-root", str(output),
+        ])
+    assert invoked == 3
+    baseline = output / "baseline" / "baseline"
+    worst = output / "baseline" / "worst"
+
+    def finance(scenario_dir, year):
+        return pd.read_csv(scenario_dir / "finance" / f"finance_households_{year}.csv").set_index("i")
+
+    origin = finance(baseline, 2011)
+    next_year = finance(baseline, 2012)
+    assert list(origin.index) == [1, 2, 3, 4]
+    assert list(next_year.index) == [2, 3, 4]
+    assert origin.loc[1, "payout_total_kUSD"] > 0
+    assert origin.loc[2, "oop_total_kUSD"] == 0
+    assert origin.loc[2, "uncompensated_loss_kUSD"] == pytest.approx(origin.loc[2, "gross_total_kUSD"])
+    assert origin.loc[3, "event_depth_m"] == 1.5 and origin.loc[3, "has_FI"] == 1
+    assert origin.loc[3, "gross_structure_loss_kUSD"] == 0
+    assert next_year.loc[3, "event_depth_m"] == 0 and next_year.loc[3, "inside_SFHA"] == 0
+    assert next_year.loc[3, "has_FI"] == 0 and next_year.loc[4, "has_FI"] == 0
+    assert next_year.loc[2, "event_depth_m"] == 1.5
+    assert next_year.loc[2, "elev_ft_total"] == 5.0
+    assert next_year.loc[2, "gross_total_kUSD"] < origin.loc[2, "gross_total_kUSD"]
+    assert list(finance(worst, 2013).index) == [1, 2, 3, 4]
+    assert finance(worst, 2013).loc[4, "premium_total_kUSD"] > 0
+    tract = pd.read_csv(baseline / "finance" / "finance_tract_2011.csv").iloc[0]
+    assert tract["uncompensated_loss_kUSD"] == pytest.approx(origin["uncompensated_loss_kUSD"].sum())
+    assert tract["gross_total_kUSD"] == pytest.approx(tract["payout_total_kUSD"] + tract["uncompensated_loss_kUSD"])
+
+
+def test_missing_point_depth_never_falls_through_to_tract(tmp_path):
+    state = pd.DataFrame({
+        "i": [4], "group": ["owner"], "tract_geoid": ["34031000100"],
+        "elev_ft_total": [0.0], "rcv_kUSD": [100.0], "contents_kUSD": [40.0],
+    })
+    with pytest.raises(ValueError, match="finite"):
+        compute_fixed_point_losses(
+            state, pd.DataFrame({"i": [4], "event_depth_m": [np.nan]}),
+            modules_root=ROOT / "modules", ffe_ft=1.0, owner_contents_ratio=0.57,
+        )
+    with pytest.raises(ValueError, match="recorded event depths"):
+        run_finance_for_year(
+            year=2011, state_event=state, depth_map={"34031000100": 1.0}, ratio_by_tract={},
+            decisions=None, policy={}, gate_by_decisions=False, fixed_point=True, save_csv=False,
+        )
+
+
+def test_total_buyout_writes_header_complete_empty_year_and_keeps_realized_actions(tmp_path, monkeypatch):
+    config = _fixture_config(tmp_path)
+    input_file = tmp_path / "initial.csv"
+    state = pd.read_csv(input_file, dtype={"tract_geoid": str})
+    state.loc[state["group"].eq("owner")].to_csv(input_file, index=False)
+    cfg = yaml.safe_load(config.read_text(encoding="utf-8"))
+    cfg["files"].pop("rental_slots")
+    config.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    monkeypatch.setattr(
+        pipeline,
+        "sequential_decision_fast",
+        lambda state, *args, **kwargs: pd.DataFrame(
+            {"action": "BP", "ELEV_FT": 0.0, "POLICY_NAME": ""}, index=range(len(state)),
+        ),
+    )
+    out = tmp_path / "result"
+    main.main(["--config", str(config), "--scenario", "baseline", "--no-plots", "--out-root", str(out)])
+    run = out / "baseline" / "baseline"
+    annual = pd.read_csv(run / "finance" / "finance_tract_2012.csv")
+    assert annual.empty
+    assert {"households", "gross_total_kUSD", "uncompensated_loss_kUSD"} <= set(annual.columns)
+    shares = pd.read_csv(run / "decisions" / "action_share_owner_renter_tract_2012.csv")
+    assert shares.empty
+    assert {"tract_geoid", "owner_n_BP", "renter_n_RL_attempted", "renter_n_RL"} <= set(shares.columns)

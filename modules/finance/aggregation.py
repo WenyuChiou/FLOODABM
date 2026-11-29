@@ -31,7 +31,9 @@ def detect_tract_column(df: pd.DataFrame) -> Optional[str]:
     return None
 
 
-def aggregate_by_tract(hh: pd.DataFrame, tract_col: str = "tract_geoid") -> pd.DataFrame:
+def aggregate_by_tract(
+    hh: pd.DataFrame, tract_col: str = "tract_geoid", *, complete_schema: bool = False
+) -> pd.DataFrame:
     """
     Tract-level aggregation (unified kUSD standard).
     
@@ -48,7 +50,7 @@ def aggregate_by_tract(hh: pd.DataFrame, tract_col: str = "tract_geoid") -> pd.D
     Returns:
         Tract-level aggregated DataFrame
     """
-    if hh is None or hh.empty:
+    if hh is None or (hh.empty and not complete_schema):
         return pd.DataFrame(columns=[tract_col])
 
     df = hh.copy()

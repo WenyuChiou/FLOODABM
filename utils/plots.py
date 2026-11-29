@@ -2610,6 +2610,8 @@ def plot_action_panels_share_and_counts(
     
     for i, y in enumerate(years):
         df = pd.read_csv(file_map[y])
+        if "action_realized" in df:
+            df["action"] = df["action_realized"]
         
         # Owners
         owners = df[df['group'] == 'owner']

@@ -52,7 +52,29 @@ def save_action_shares(
     dec: pd.DataFrame, STATE_NEXT: pd.DataFrame, year: int, DEC_DIR: Path
 ) -> None:
     """Compute and save per-tract action shares + EH coverage."""
-    split_tbl = _action_share_owner_renter_by_tract(dec)
+    action_columns = ["year", "tract_geoid", "group", "action"]
+    actions = dec[action_columns]
+    if "action_realized" in dec:
+        actions = actions.assign(action=dec["action_realized"])
+    if actions.empty:
+        groups = {"owner": ("FI", "EH", "BP", "DN"), "renter": ("FI", "RL", "DN")}
+        columns = ["year", "tract_geoid"]
+        for group, group_actions in groups.items():
+            columns.append(f"{group}_N_total")
+            for action in group_actions:
+                columns += [f"{group}_n_{action}", f"{group}_share_{action}"]
+        if "RL_attempted" in dec:
+            columns.append("renter_n_RL_attempted")
+        pd.DataFrame(columns=columns + ["eh_coverage_owner_cum"]).to_csv(
+            DEC_DIR / f"action_share_owner_renter_tract_{year}.csv", index=False, encoding="utf-8-sig",
+        )
+        return
+    split_tbl = _action_share_owner_renter_by_tract(actions)
+    if "RL_attempted" in dec:
+        attempts = dec.assign(tract_geoid=dec["tract_geoid"].astype(str)).groupby(
+            ["year", "tract_geoid"]
+        )["RL_attempted"].sum().rename("renter_n_RL_attempted")
+        split_tbl = split_tbl.join(attempts, on=["year", "tract_geoid"], validate="one_to_one")
     st_next = STATE_NEXT.copy()
     st_next["tract_geoid"] = st_next["tract_geoid"].astype(str)
     st_next["eh_done"] = st_next.get("eh_done", False)

@@ -53,14 +53,21 @@ def aggregate_by_tract(
     if hh is None or (hh.empty and not complete_schema):
         return pd.DataFrame(columns=[tract_col])
 
-    df = hh.copy()
-
-    # Tract column handling
-    if tract_col not in df.columns:
-        for cand in ("CensusTract", "GEOID", "tract", "geoid", "tract_geoid10"):
-            if cand in df.columns:
-                df = df.rename(columns={cand: tract_col})
-                break
+    # Keep only the columns used by the reduction. Household output may
+    # also carry depth, policy details, and copies of the amounts in USD.
+    amounts = (
+        "gross_structure_loss", "gross_contents_loss", "payout_structure", "payout_contents",
+        "oop_structure", "oop_contents", "premium_structure", "premium_contents",
+    )
+    aliases = ("CensusTract", "GEOID", "tract", "geoid", "tract_geoid10")
+    source_tract = tract_col
+    if tract_col not in hh.columns:
+        source_tract = next((column for column in aliases if column in hh.columns), tract_col)
+    columns = {source_tract, "identity", "has_FI", "has_claim", *amounts}
+    columns.update(f"{column}_kUSD" for column in amounts)
+    df = hh.loc[:, hh.columns.isin(columns)].copy()
+    if source_tract != tract_col:
+        df = df.rename(columns={source_tract: tract_col})
     df[tract_col] = df[tract_col].astype(str)
 
     # Identity flags
@@ -77,17 +84,8 @@ def aggregate_by_tract(
         else:
             df[modern] = 0.0
 
-    # gross components
-    _ensure_kusd("gross_structure_loss_kUSD", "gross_structure_loss")
-    _ensure_kusd("gross_contents_loss_kUSD", "gross_contents_loss")
-
-    # payout / oop / premium
-    _ensure_kusd("payout_structure_kUSD", "payout_structure")
-    _ensure_kusd("payout_contents_kUSD", "payout_contents")
-    _ensure_kusd("oop_structure_kUSD", "oop_structure")
-    _ensure_kusd("oop_contents_kUSD", "oop_contents")
-    _ensure_kusd("premium_structure_kUSD", "premium_structure")
-    _ensure_kusd("premium_contents_kUSD", "premium_contents")
+    for column in amounts:
+        _ensure_kusd(f"{column}_kUSD", column)
 
     # Policy flag
     if "has_FI" in df.columns:

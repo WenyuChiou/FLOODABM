@@ -196,3 +196,88 @@ def test_vectorized_depth_damage_matches_original_leaf_interpolator():
             bulk = getattr(Vulnerability(), name)(200.0, depths, ffe)
             scalar = getattr(Vulnerability(estimator=ScalarCurve()), name)(200.0, depths, ffe)
             np.testing.assert_array_equal(bulk, scalar)
+
+
+@pytest.mark.parametrize("fixed_point", [False, True])
+@pytest.mark.parametrize("include_tract_geoid", [False, True])
+def test_tenure_aggregation_uses_requested_tract_key(fixed_point, include_tract_geoid):
+    owner_tract, renter_tract, other_tract = "09001000100", "09001000200", "09001000300"
+    state = pd.DataFrame({
+        "i": [7, 8, 9],
+        "group": ["Owner", "renter", "other"],
+        "CensusTract": [owner_tract, renter_tract, other_tract],
+        "event_depth_m": [1.0, 1.0, 1.0],
+        "has_FI": [1, 1, 0],
+        "rcv_kUSD": [200.0, 0.0, 0.0],
+        "contents_kUSD": [60.0, 30.0, 5.0],
+        "gross_structure_loss_kUSD": [35.0, 0.0, 0.0],
+        "gross_contents_loss_kUSD": [10.0, 6.0, 2.0],
+    }, index=[40, 30, 20])
+    if include_tract_geoid:
+        state["tract_geoid"] = "34013021601"  # An unrelated legacy grouping column.
+    before = state.copy()
+    households, tracts = run_finance_for_year(
+        year=2011, state_event=state, depth_map={}, ratio_by_tract={},
+        decisions=None, policy={
+            "limit_structure_kUSD": 250.0,
+            "limit_contents_kUSD": 100.0,
+            "deductible_structure_kUSD": 1.0,
+            "deductible_contents_kUSD": 1.0,
+        }, gate_by_decisions=False, tract_col="CensusTract",
+        fixed_point=fixed_point, save_csv=False, owner_insures_both=True,
+    )
+    pd.testing.assert_frame_equal(state, before)
+    result = tracts.set_index("CensusTract")
+    assert result.index.tolist() == [owner_tract, renter_tract, other_tract]
+    assert result["payout_total_usd"].tolist() == pytest.approx([43000, 5000, 0])
+    assert result.loc[owner_tract, "owner_payout_total_usd"] == pytest.approx(43000)
+    assert result.loc[owner_tract, "renter_payout_total_usd"] == 0.0
+    assert result.loc[renter_tract, "owner_payout_total_usd"] == 0.0
+    assert result.loc[renter_tract, "renter_payout_total_usd"] == pytest.approx(5000)
+    assert result.loc[other_tract, ["owner_payout_total_usd", "renter_payout_total_usd"]].isna().all()
+    assert households["i"].tolist() == [7, 8, 9]
+
+@pytest.mark.parametrize("groups", [[], ["owner"], ["renter"], ["other"]])
+def test_finance_export_preserves_single_tenure_and_empty_schema(tmp_path, groups):
+    tract = "09001000100"
+    state = pd.DataFrame({
+        "i": [1],
+        "group": [groups[0] if groups else "owner"],
+        "tract_geoid": [tract],
+        "event_depth_m": [1.0],
+        "has_FI": [1],
+        "rcv_kUSD": [200.0],
+        "contents_kUSD": [60.0],
+        "gross_structure_loss_kUSD": [10.0],
+        "gross_contents_loss_kUSD": [5.0],
+    }).iloc[:len(groups)]
+    common = dict(
+        year=2011, state_event=state, depth_map={}, ratio_by_tract={}, decisions=None,
+        policy={
+            "limit_structure_kUSD": 250.0,
+            "limit_contents_kUSD": 100.0,
+            "deductible_structure_kUSD": 1.0,
+            "deductible_contents_kUSD": 1.0,
+        }, gate_by_decisions=False, fixed_point=True, owner_insures_both=True,
+    )
+    detail_hh, detail_tract = run_finance_for_year(**common, output_dir=tmp_path / "detail")
+    compact_hh, compact_tract = run_finance_for_year(
+        **common, output_dir=tmp_path / "compact", compact_output=True,
+    )
+    pd.testing.assert_frame_equal(detail_hh, compact_hh, check_exact=True)
+    pd.testing.assert_frame_equal(detail_tract, compact_tract, check_exact=True)
+    # Premiums are emitted even when no premium schedule is supplied.
+    assert {"premium_structure_kUSD", "premium_contents_kUSD", "payout_total_kUSD", "oop_total_kUSD"} <= set(compact_hh)
+    assert "payout_total_usd" in compact_hh
+    saved = pd.read_csv(tmp_path / "compact" / "finance_households_2011.csv")
+    assert "payout_total_usd" not in saved and "event_depth_m" in saved
+    tenure_payouts = ["owner_payout_total_usd", "renter_payout_total_usd"]
+    results = compact_tract[tenure_payouts]
+    if groups == ["owner"]:
+        assert results.iloc[0].tolist() == [13000, 0]
+    elif groups == ["renter"]:
+        assert results.iloc[0].tolist() == [0, 4000]
+    elif groups == ["other"]:
+        assert results.iloc[0].isna().all()
+    else:
+        assert results.empty and "uncompensated_loss_usd" in compact_tract

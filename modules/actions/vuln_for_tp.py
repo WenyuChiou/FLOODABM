@@ -441,9 +441,9 @@ def _attach_hh_flood_damage(
 def _export_tract_flood_damage(
     state_with_damage: pd.DataFrame,
     year: int,
-    out_root: Path,
-) -> None:
-    """Export tract-level flood damage summaries to CSV files.
+    out_root: Path | None,
+) -> pd.DataFrame | None:
+    """Export yearly damage files, or return one tract-level table when out_root is None.
     
     Creates files in out_root/vulnerability/flood_damage/:
     - flood_damage_tract_owner_breakdown_{year}.csv
@@ -456,12 +456,9 @@ def _export_tract_flood_damage(
     Args:
         state_with_damage: State DataFrame with damage columns
         year: Simulation year
-        out_root: Root output directory
+        out_root: Root output directory, or None for the in-memory aggregate.
     """
-    out_dir = out_root / "vulnerability" / "flood_damage"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    
-    df = state_with_damage.copy()
+    df = state_with_damage
     
     # Normalize tract_geoid column name
     if "tract_geoid" not in df.columns:
@@ -469,8 +466,8 @@ def _export_tract_flood_damage(
             if c in df.columns:
                 df = df.rename(columns={c: "tract_geoid"})
                 break
-    df["tract_geoid"] = df["tract_geoid"].astype(str)
-    
+    geoid = df["tract_geoid"].astype(str)
+
     # Normalize identity
     ident = (
         df.get("identity", df.get("group", "unknown"))
@@ -478,34 +475,25 @@ def _export_tract_flood_damage(
         .map({"owner": "owner", "renter": "renter"})
         .fillna("unknown")
     )
-    df["identity_norm"] = ident
     
     # Convert kUSD to USD
     s_usd = pd.to_numeric(df["gross_structure_loss_kUSD"], errors="coerce").fillna(0.0) * 1000.0
     c_usd = pd.to_numeric(df["gross_contents_loss_kUSD"], errors="coerce").fillna(0.0) * 1000.0
     
     # Owner breakdown
-    o = df[df["identity_norm"] == "owner"].copy()
+    o = geoid.loc[ident.eq("owner")].to_frame()
     o["structure_usd"] = s_usd.loc[o.index]
     o["contents_usd"] = c_usd.loc[o.index]
     owner = o.groupby("tract_geoid")[["structure_usd", "contents_usd"]].sum().reset_index()
     owner.insert(1, "year", int(year))
     owner["total_usd"] = owner["structure_usd"] + owner["contents_usd"]
-    owner.sort_values("tract_geoid").to_csv(
-        out_dir / f"flood_damage_tract_owner_breakdown_{year}.csv",
-        index=False, encoding="utf-8-sig",
-    )
     
     # Renter breakdown (contents only)
-    r = df[df["identity_norm"] == "renter"].copy()
+    r = geoid.loc[ident.eq("renter")].to_frame()
     r["contents_usd"] = c_usd.loc[r.index]
     renter = r.groupby("tract_geoid")[["contents_usd"]].sum().reset_index()
     renter.insert(1, "year", int(year))
     renter["total_usd"] = renter["contents_usd"]
-    renter.sort_values("tract_geoid").to_csv(
-        out_dir / f"flood_damage_tract_renter_breakdown_{year}.csv",
-        index=False, encoding="utf-8-sig",
-    )
     
     # Combined summary (owner structure+contents + renter contents)
     both = (
@@ -519,18 +507,25 @@ def _export_tract_flood_damage(
     both = both.drop(columns=[c for c in ["contents_usd_r"] if c in both.columns])
     both.insert(1, "year", int(year))
     both["total_usd"] = both["structure_usd"].fillna(0.0) + both["contents_usd"].fillna(0.0)
-    both.sort_values("tract_geoid").to_csv(
-        out_dir / f"flood_damage_tract_both_breakdown_{year}.csv",
-        index=False, encoding="utf-8-sig",
-    )
-    
-    # Simplified files (backward compatible)
-    owner[["tract_geoid", "year", "total_usd"]].rename(columns={"total_usd": "damage_usd"}).to_csv(
-        out_dir / f"flood_damage_tract_owner_{year}.csv", index=False, encoding="utf-8-sig",
-    )
-    renter[["tract_geoid", "year", "total_usd"]].rename(columns={"total_usd": "damage_usd"}).to_csv(
-        out_dir / f"flood_damage_tract_renter_{year}.csv", index=False, encoding="utf-8-sig",
-    )
-    both[["tract_geoid", "year", "total_usd"]].rename(columns={"total_usd": "damage_usd"}).to_csv(
-        out_dir / f"flood_damage_tract_both_{year}.csv", index=False, encoding="utf-8-sig",
-    )
+    tables = {"owner": owner, "renter": renter, "both": both}
+    keys = ["year", "tract_geoid"]
+    if out_root is None:
+        totals = pd.concat(
+            [table.set_index(keys)["total_usd"].rename(f"{group}_usd")
+             for group, table in tables.items()],
+            axis=1,
+        )
+        return totals.fillna(0.0).sort_index().reset_index()
+
+    out_dir = out_root / "vulnerability" / "flood_damage"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for group, table in tables.items():
+        table.sort_values("tract_geoid").to_csv(
+            out_dir / f"flood_damage_tract_{group}_breakdown_{year}.csv",
+            index=False, encoding="utf-8-sig",
+        )
+        table[["tract_geoid", "year", "total_usd"]].rename(columns={"total_usd": "damage_usd"}).to_csv(
+            out_dir / f"flood_damage_tract_{group}_{year}.csv",
+            index=False, encoding="utf-8-sig",
+        )
+    return None

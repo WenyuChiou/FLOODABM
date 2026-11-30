@@ -101,7 +101,7 @@ The fixed-point configuration runs each household at its assigned residential po
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `--scenario` | `baseline` | `baseline` (with adaptation) or `worst` (no-adaptation) |
-| `--output-mode` | `full` for grid mode, `summary` for fixed-point mode | `full` / `summary` / `minimal` |
+| `--output-mode` | `full` for grid mode, `minimal` for fixed-point mode | `full` / `summary` / `minimal` |
 | `--out-root` | `outputs/` | Output directory |
 | `--deterministic` | off | Fixed RNG seed for reproducibility |
 | `--no-plots` | off | Skip figure generation |

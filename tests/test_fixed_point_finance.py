@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +47,21 @@ def _fixture_config(tmp_path):
     path = tmp_path / "point.yaml"
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
     return path
+
+
+def test_fixed_point_defaults_to_aggregate_output(tmp_path, monkeypatch):
+    config = _fixture_config(tmp_path)
+    settings = yaml.safe_load(config.read_text(encoding="utf8"))
+    settings.pop("output", None)
+    config.write_text(yaml.safe_dump(settings), encoding="utf8")
+    monkeypatch.delenv("FLOODABM_OUTPUT_MODE", raising=False)
+    out = tmp_path / "default"
+    main.main(["--config", str(config), "--scenario", "baseline", "--out-root", str(out)])
+    run = out / "baseline" / "baseline"
+    assert json.loads((run / "output_summary.json").read_text())["mode"] == "minimal"
+    assert sorted(path.name for path in (run / "finance").glob("*.csv")) == ["finance_tract_all_years.csv"]
+    assert not (run / "states").exists()
+    assert not (run / "visualization").exists()
 
 
 def test_fixed_point_cli_uses_event_location_and_policy_until_year_end(tmp_path, monkeypatch):
@@ -144,7 +160,10 @@ def test_total_buyout_writes_header_complete_empty_year_and_keeps_realized_actio
         ),
     )
     out = tmp_path / "result"
-    main.main(["--config", str(config), "--scenario", "baseline", "--no-plots", "--out-root", str(out)])
+    main.main([
+        "--config", str(config), "--scenario", "baseline", "--output-mode", "summary",
+        "--no-plots", "--out-root", str(out),
+    ])
     run = out / "baseline" / "baseline"
     annual = pd.read_csv(run / "finance" / "finance_tract_2012.csv")
     assert annual.empty
@@ -154,16 +173,18 @@ def test_total_buyout_writes_header_complete_empty_year_and_keeps_realized_actio
     assert {"tract_geoid", "owner_n_BP", "renter_n_RL_attempted", "renter_n_RL"} <= set(shares.columns)
 
 
-def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path):
+@pytest.mark.parametrize("scenario", ["baseline", "worst"])
+def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path, scenario):
     config = _fixture_config(tmp_path)
-    for mode in ("summary", "full"):
+    for mode in ("summary", "minimal", "full"):
         root = tmp_path / mode
         main.main([
-            "--config", str(config), "--scenario", "baseline", "--decision-seed", "923",
+            "--config", str(config), "--scenario", scenario, "--decision-seed", "923",
             "--no-plots", "--output-mode", mode, "--out-root", str(root),
         ])
-    summary = tmp_path / "summary" / "baseline" / "baseline"
-    full = tmp_path / "full" / "baseline" / "baseline"
+    summary = tmp_path / "summary" / "baseline" / scenario
+    minimal = tmp_path / "minimal" / "baseline" / scenario
+    full = tmp_path / "full" / "baseline" / scenario
     assert not list((summary / "states").glob("*.csv"))
     assert not list((summary / "finance").glob("finance_households_*.csv"))
     assert not list((summary / "decisions").glob("decisions_mgmix_*.csv"))
@@ -175,10 +196,20 @@ def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path):
         "decisions/action_share_owner_renter_tract_all_years.csv",
         "vulnerability/flood_damage/flood_damage_tract_ALL_years.csv",
     ):
-        assert pd.read_csv(summary / relative, dtype={"tract_geoid": str})["tract_geoid"].unique().tolist() == [
-            "09001000100",
-        ]
+        expected = pd.read_csv(summary / relative, dtype={"tract_geoid": str})
+        actual = pd.read_csv(minimal / relative, dtype={"tract_geoid": str})
+        assert expected["tract_geoid"].unique().tolist() == ["09001000100"]
+        pd.testing.assert_frame_equal(actual, expected, rtol=1e-12, atol=1e-9)
 
+    assert {p.relative_to(minimal).as_posix() for p in minimal.rglob("*.csv")} == {
+        "finance/finance_tract_all_years.csv",
+        "decisions/action_share_owner_renter_tract_all_years.csv",
+        "vulnerability/flood_damage/flood_damage_tract_ALL_years.csv",
+        "decisions/action_panel_counts.csv",
+        "tp_traj.csv",
+        "flood_years_by_tract.csv",
+        "exposure_coverage.csv",
+    }
     assert list((full / "finance").glob("finance_households_*.csv"))
     for path in (summary / "finance").glob("finance_tract_*.csv"):
         assert path.read_bytes() == (full / "finance" / path.name).read_bytes()
@@ -196,3 +227,88 @@ def test_vectorized_depth_damage_matches_original_leaf_interpolator():
             bulk = getattr(Vulnerability(), name)(200.0, depths, ffe)
             scalar = getattr(Vulnerability(estimator=ScalarCurve()), name)(200.0, depths, ffe)
             np.testing.assert_array_equal(bulk, scalar)
+
+
+@pytest.mark.parametrize("fixed_point", [False, True])
+@pytest.mark.parametrize("include_tract_geoid", [False, True])
+def test_tenure_aggregation_uses_requested_tract_key(fixed_point, include_tract_geoid):
+    owner_tract, renter_tract, other_tract = "09001000100", "09001000200", "09001000300"
+    state = pd.DataFrame({
+        "i": [7, 8, 9],
+        "group": ["Owner", "renter", "other"],
+        "CensusTract": [owner_tract, renter_tract, other_tract],
+        "event_depth_m": [1.0, 1.0, 1.0],
+        "has_FI": [1, 1, 0],
+        "rcv_kUSD": [200.0, 0.0, 0.0],
+        "contents_kUSD": [60.0, 30.0, 5.0],
+        "gross_structure_loss_kUSD": [35.0, 0.0, 0.0],
+        "gross_contents_loss_kUSD": [10.0, 6.0, 2.0],
+    }, index=[40, 30, 20])
+    if include_tract_geoid:
+        state["tract_geoid"] = "34013021601"  # An unrelated legacy grouping column.
+    before = state.copy()
+    households, tracts = run_finance_for_year(
+        year=2011, state_event=state, depth_map={}, ratio_by_tract={},
+        decisions=None, policy={
+            "limit_structure_kUSD": 250.0,
+            "limit_contents_kUSD": 100.0,
+            "deductible_structure_kUSD": 1.0,
+            "deductible_contents_kUSD": 1.0,
+        }, gate_by_decisions=False, tract_col="CensusTract",
+        fixed_point=fixed_point, save_csv=False, owner_insures_both=True,
+    )
+    pd.testing.assert_frame_equal(state, before)
+    result = tracts.set_index("CensusTract")
+    assert result.index.tolist() == [owner_tract, renter_tract, other_tract]
+    assert result["payout_total_usd"].tolist() == pytest.approx([43000, 5000, 0])
+    assert result.loc[owner_tract, "owner_payout_total_usd"] == pytest.approx(43000)
+    assert result.loc[owner_tract, "renter_payout_total_usd"] == 0.0
+    assert result.loc[renter_tract, "owner_payout_total_usd"] == 0.0
+    assert result.loc[renter_tract, "renter_payout_total_usd"] == pytest.approx(5000)
+    assert result.loc[other_tract, ["owner_payout_total_usd", "renter_payout_total_usd"]].isna().all()
+    assert households["i"].tolist() == [7, 8, 9]
+
+@pytest.mark.parametrize("groups", [[], ["owner"], ["renter"], ["other"]])
+def test_finance_export_preserves_single_tenure_and_empty_schema(tmp_path, groups):
+    tract = "09001000100"
+    state = pd.DataFrame({
+        "i": [1],
+        "group": [groups[0] if groups else "owner"],
+        "tract_geoid": [tract],
+        "event_depth_m": [1.0],
+        "has_FI": [1],
+        "rcv_kUSD": [200.0],
+        "contents_kUSD": [60.0],
+        "gross_structure_loss_kUSD": [10.0],
+        "gross_contents_loss_kUSD": [5.0],
+    }).iloc[:len(groups)]
+    common = dict(
+        year=2011, state_event=state, depth_map={}, ratio_by_tract={}, decisions=None,
+        policy={
+            "limit_structure_kUSD": 250.0,
+            "limit_contents_kUSD": 100.0,
+            "deductible_structure_kUSD": 1.0,
+            "deductible_contents_kUSD": 1.0,
+        }, gate_by_decisions=False, fixed_point=True, owner_insures_both=True,
+    )
+    detail_hh, detail_tract = run_finance_for_year(**common, output_dir=tmp_path / "detail")
+    compact_hh, compact_tract = run_finance_for_year(
+        **common, output_dir=tmp_path / "compact", compact_output=True,
+    )
+    pd.testing.assert_frame_equal(detail_hh, compact_hh, check_exact=True)
+    pd.testing.assert_frame_equal(detail_tract, compact_tract, check_exact=True)
+    # Premiums are emitted even when no premium schedule is supplied.
+    assert {"premium_structure_kUSD", "premium_contents_kUSD", "payout_total_kUSD", "oop_total_kUSD"} <= set(compact_hh)
+    assert "payout_total_usd" in compact_hh
+    saved = pd.read_csv(tmp_path / "compact" / "finance_households_2011.csv")
+    assert "payout_total_usd" not in saved and "event_depth_m" in saved
+    tenure_payouts = ["owner_payout_total_usd", "renter_payout_total_usd"]
+    results = compact_tract[tenure_payouts]
+    if groups == ["owner"]:
+        assert results.iloc[0].tolist() == [13000, 0]
+    elif groups == ["renter"]:
+        assert results.iloc[0].tolist() == [0, 4000]
+    elif groups == ["other"]:
+        assert results.iloc[0].isna().all()
+    else:
+        assert results.empty and "uncompensated_loss_usd" in compact_tract

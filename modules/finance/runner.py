@@ -22,6 +22,37 @@ from .aggregation import aggregate_by_tract
 __all__ = ["run_finance_for_year"]
 
 
+def _aggregate_tenure_financials(finance: pd.DataFrame, tract_col: str) -> pd.DataFrame:
+    """Summarize owner and renter finance in the existing USD output schema."""
+    identity = finance["identity"].astype(str).str.lower()
+    known_tenure = identity.isin(("owner", "renter"))
+    fields = (
+        "premium_structure_kUSD", "premium_contents_kUSD", "payout_total_kUSD", "oop_total_kUSD",
+    )
+    # Scale each household value before summing to preserve the archived results.
+    amounts = finance.loc[known_tenure, list(fields)].apply(pd.to_numeric, errors="coerce").fillna(0.0)
+    amounts *= 1000.0
+    grouped = amounts.groupby(
+        [finance.loc[known_tenure, tract_col].astype(str), identity.loc[known_tenure]]
+    ).sum()
+    columns = {
+        "owner_premium_structure_usd": ("premium_structure_kUSD", "owner"),
+        "owner_premium_contents_usd": ("premium_contents_kUSD", "owner"),
+        "owner_payout_total_usd": ("payout_total_kUSD", "owner"),
+        "owner_oop_total_usd": ("oop_total_kUSD", "owner"),
+        "renter_premium_contents_usd": ("premium_contents_kUSD", "renter"),
+        "renter_payout_total_usd": ("payout_total_kUSD", "renter"),
+        "renter_oop_total_usd": ("oop_total_kUSD", "renter"),
+    }
+    wide = grouped.unstack(fill_value=0.0).reindex(
+        columns=pd.MultiIndex.from_tuples(list(columns.values())), fill_value=0.0,
+    )
+    wide.columns = list(columns)
+    wide["owner_premium_total_usd"] = wide["owner_premium_structure_usd"] + wide["owner_premium_contents_usd"]
+    wide["renter_premium_total_usd"] = wide["renter_premium_contents_usd"]
+    return wide.reset_index()
+
+
 def run_finance_for_year(
     *,
     year: int,
@@ -144,50 +175,8 @@ def run_finance_for_year(
     # ---- Aggregate to tract level ----
     FIN_TRACT = aggregate_by_tract(FIN_HH, tract_col=tract_col, complete_schema=fixed_point)
 
-    # ---- Tract-level premium breakdown ----
-    tmp = FIN_HH.copy()
-    tmp["identity"] = tmp["identity"].astype(str).str.lower()
-    tmp["tract_geoid"] = tmp["tract_geoid"].astype(str)
-
-    tmp["prem_s_usd"] = pd.to_numeric(tmp.get("premium_structure_kUSD", 0.0), errors="coerce").fillna(0.0) * 1000.0
-    tmp["prem_c_usd"] = pd.to_numeric(tmp.get("premium_contents_kUSD", 0.0), errors="coerce").fillna(0.0) * 1000.0
-    # Per-tenure payout / OOP — Fig5 finance needs per-HH averages and rate
-    # metrics by tenure. Finance module only emits household-level detail
-    # (finance_households_*.csv), which is skipped in summary mode, so we must
-    # aggregate the tract-level per-tenure totals here.
-    # Unit: kUSD columns are in thousands of USD; convert to USD before summing.
-    tmp["pay_usd"] = pd.to_numeric(tmp.get("payout_total_kUSD", 0.0), errors="coerce").fillna(0.0) * 1000.0
-    tmp["oop_usd"] = pd.to_numeric(tmp.get("oop_total_kUSD", 0.0), errors="coerce").fillna(0.0) * 1000.0
-
-    o = (
-        tmp[tmp["identity"] == "owner"]
-        .groupby("tract_geoid")[["prem_s_usd", "prem_c_usd", "pay_usd", "oop_usd"]]
-        .sum()
-        .rename(columns={
-            "prem_s_usd": "owner_premium_structure_usd",
-            "prem_c_usd": "owner_premium_contents_usd",
-            "pay_usd": "owner_payout_total_usd",
-            "oop_usd": "owner_oop_total_usd",
-        })
-    )
-    r = (
-        tmp[tmp["identity"] == "renter"]
-        .groupby("tract_geoid")[["prem_c_usd", "pay_usd", "oop_usd"]]
-        .sum()
-        .rename(columns={
-            "prem_c_usd": "renter_premium_contents_usd",
-            "pay_usd": "renter_payout_total_usd",
-            "oop_usd": "renter_oop_total_usd",
-        })
-    )
-
-    prem_tract = o.join(r, how="outer").fillna(0.0).reset_index()
-    prem_tract["owner_premium_total_usd"] = (
-        prem_tract["owner_premium_structure_usd"] + prem_tract["owner_premium_contents_usd"]
-    )
-    prem_tract["renter_premium_total_usd"] = prem_tract["renter_premium_contents_usd"]
-
-    FIN_TRACT = FIN_TRACT.merge(prem_tract, on="tract_geoid", how="left")
+    tenure_finance = _aggregate_tenure_financials(FIN_HH, tract_col)
+    FIN_TRACT = FIN_TRACT.merge(tenure_finance, on=tract_col, how="left", validate="one_to_one")
     if fixed_point:
         uncompensated = FIN_HH.groupby(tract_col, as_index=False)["uncompensated_loss_kUSD"].sum()
         FIN_TRACT = FIN_TRACT.merge(uncompensated, on=tract_col, how="left", validate="one_to_one")
@@ -198,7 +187,7 @@ def run_finance_for_year(
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        out_hh = FIN_HH.copy()
+        out_hh = FIN_HH
         if compact_output:
             usd_cols = [c for c in out_hh.columns if c.endswith("_usd") or c.endswith("_USD")]
             redundant = [

@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import main
 from modules.actions import pipeline
 from modules.actions.vuln_for_tp import compute_fixed_point_losses
 from modules.finance import run_finance_for_year
+from scripts.utilities.archive_fixed_point_run import create_archive, verify_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -142,6 +144,70 @@ def test_missing_point_depth_never_falls_through_to_tract(tmp_path):
             year=2011, state_event=state, depth_map={"34031000100": 1.0}, ratio_by_tract={},
             decisions=None, policy={}, gate_by_decisions=False, fixed_point=True, save_csv=False,
         )
+
+
+def test_fixed_point_cli_moves_renter_to_new_mapped_building(tmp_path, monkeypatch):
+    config = _fixture_config(tmp_path)
+    destination_tract = "09001000200"
+    initial = tmp_path / "initial.csv"
+    households = pd.read_csv(initial, dtype={"tract_geoid": str})
+    households.loc[households["i"].eq(1), "tract_geoid"] = destination_tract
+    households.to_csv(initial, index=False)
+
+    settings = yaml.safe_load(config.read_text(encoding="utf-8"))
+    settings["files"]["rental_destination_points"] = "destinations.csv"
+    config.write_text(yaml.safe_dump(settings), encoding="utf-8")
+    destination = tmp_path / "destinations.csv"
+    pd.DataFrame([{
+        "exposure_point_id": "new-building", "site_id": "new-building",
+        "tract_geoid": destination_tract, "longitude": -74.33, "latitude": 40.85,
+        "inside_SFHA": 0, "location_source": "NSI",
+        "depth_m_2011": 0.0, "depth_m_2012": 0.7, "depth_m_2013": 0.2,
+    }]).to_csv(destination, index=False)
+    pd.DataFrame([
+        {"unit_id": "new-building/1", "exposure_point_id": "new-building"},
+    ]).to_csv(tmp_path / "slots.csv", index=False)
+
+    def decisions(state, *args, **kwargs):
+        origin = state["i"].eq(3) & state["exposure_point_id"].eq("renter-wet")
+        return pd.DataFrame({
+            "action": np.where(origin, "RL", "DN"), "ELEV_FT": 0.0, "POLICY_NAME": "",
+        })
+
+    monkeypatch.setattr(pipeline, "sequential_decision_fast", decisions)
+    out = tmp_path / "result"
+    main.main([
+        "--config", str(config), "--scenario", "baseline", "--out-root", str(out),
+        "--no-plots", "--output-mode", "full",
+    ])
+    run = out / "baseline" / "baseline"
+
+    def event(year):
+        path = run / "finance" / f"finance_households_{year}.csv"
+        return pd.read_csv(path, dtype={"event_tract_geoid": str}).set_index("i")
+
+    origin, after = event(2011), event(2012)
+    assert list(origin.index) == list(after.index) == [1, 2, 3, 4]
+    assert origin.loc[3, "event_depth_m"] == 1.5
+    assert origin.loc[3, "payout_total_kUSD"] > 0
+    assert after.loc[3, "event_tract_geoid"] == destination_tract
+    assert after.loc[3, "inside_SFHA"] == 0
+    assert after.loc[3, "event_depth_m"] == pytest.approx(0.7)
+    assert event(2013).loc[3, "event_depth_m"] == pytest.approx(0.2)
+    state = pd.read_csv(run / "states" / "state_next_2012.csv").set_index("i").loc[3]
+    assert state["exposure_point_id"] == "new-building"
+    assert state["unit_id"] == "new-building/1"
+    assert state["longitude"] == pytest.approx(-74.33)
+    assert state["latitude"] == pytest.approx(40.85)
+    assert state["contents_kUSD"] == 50.0
+    manifest = json.loads((run / "exposure_manifest.json").read_text(encoding="utf-8"))
+    digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+    assert manifest["rental_destination_points_sha256"] == digest
+    assert manifest["initial_households"] == 4
+    archive = tmp_path / "archived.zip"
+    report = create_archive(run, archive)
+    assert verify_archive(archive) == report
+    assert report["run"]["rental_destination_points_sha256"] == digest
 
 
 def test_total_buyout_writes_header_complete_empty_year_and_keeps_realized_actions(tmp_path, monkeypatch):

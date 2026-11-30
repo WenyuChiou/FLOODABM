@@ -11,6 +11,8 @@ files:
   households: agent_initial_state_fixed_locations_with_fi_52141.csv
   # Optional, explicitly supplied units eligible to receive renters:
   # rental_slots: available_rental_slots.csv
+  # Optional, mapped rental buildings absent from the initial household file:
+  # rental_destination_points: rental_destination_points.csv
 hazard:
   depths_mode: fixed_point
   coverage_mode: complete_cohort
@@ -18,7 +20,7 @@ output:
   enable_plots: false
 ```
 
-Relative fixed-point household and rental slot paths are resolved against the YAML's directory. Both backfill settings must be false. Use one positive, fixed increment for one-time EH. The configuration shipped for the legacy benchmark sets this increment to 5 ft. Keep the SFHA-aware decision configuration to use the geographic flag in insurance choices.
+Relative fixed-point input paths are resolved against the YAML's directory. Both backfill settings must be false. Use one positive, fixed increment for one-time EH. The configuration shipped for the legacy benchmark sets this increment to 5 ft. Keep the SFHA-aware decision configuration to use the geographic flag in insurance choices.
 
 ```bash
 python main.py --config path/to/fixed_point.yaml --scenario baseline --decision-seed 90001 --out-root ../point-run --no-plots
@@ -34,6 +36,8 @@ The household file contains stable `i`, `tract_geoid`, `group`, household asset 
 `strict` requires valid depth data throughout the requested run for every household. `complete_cohort` selects one fixed set of households with data for every required source year and writes `exposure_coverage.csv` with included and excluded counts. It never substitutes zero for missing depth. A shortened run can have a different cohort. Report the actual scope recorded in the run manifest.
 
 An optional rental slot CSV has columns `unit_id,exposure_point_id`. These entries must refer to known, covered rental points with a mapped building, and distinct units not already occupied in the full input household file. Without that set, the run starts without an assumed vacancy inventory. The initial point file includes occupied real rental units and flagged proxy locations. A proxy location supplies exposure and does not itself supply a vacant apartment.
+
+Use the optional rental destination points CSV to register mapped rental buildings in study tracts that are absent from the initial point file. Supply `exposure_point_id,site_id,tract_geoid,longitude,latitude,inside_SFHA,location_source` and one `depth_m_YYYY` column for every requested source year. Assign each building the same value for its point and site IDs, use WGS84 coordinates, and supply a 0/1 SFHA flag. Extract the depths in meters from the same rasters used for the initial exposure points. Every requested depth must be finite and nonnegative. For additional units at an existing mapped rental point, use that point's ID in the slots CSV. A newly registered building becomes a candidate once the slots CSV lists a unit there. The destination file adds no households or units on its own.
 
 ## Within an annual step
 

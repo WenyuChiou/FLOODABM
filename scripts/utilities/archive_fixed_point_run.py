@@ -43,7 +43,7 @@ def _metadata(archive: ZipFile) -> dict:
             or not run.get("source_year_by_year") or "decision_seed" not in run
             or type(run.get("initial_households")) is not int or run["initial_households"] < 1):
         raise ValueError("Expected a completed fixed-point run with matching manifests")
-    return {
+    metadata = {
         key: run.get(key) for key in (
             "model", "scenario", "output_mode", "source_revision", "decision_seed",
             "decision_seed_mode", "depth_seed",
@@ -51,6 +51,9 @@ def _metadata(archive: ZipFile) -> dict:
             "households_sha256", "rental_slots_sha256",
         )
     }
+    if "rental_destination_points_sha256" in run:
+        metadata["rental_destination_points_sha256"] = run["rental_destination_points_sha256"]
+    return metadata
 
 
 def _aggregate_rows(archive: ZipFile, name: str):

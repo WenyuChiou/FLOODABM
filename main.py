@@ -518,12 +518,17 @@ def run_single_scenario(
     )
     PATH_EVENTS = resolve_path(ACTIONS_DIR, FILES.get("flood_events"), MODULES_ROOT)
     PATH_RENTAL_SLOTS = None
+    PATH_RENTAL_DESTINATION_POINTS = None
     if fixed_point:
         if not FILES.get("households"):
             raise ValueError("Fixed-point mode requires files.households")
         PATH_HOUSEHOLDS = (args.config.resolve().parent / FILES["households"]).resolve()
         if FILES.get("rental_slots"):
             PATH_RENTAL_SLOTS = (args.config.resolve().parent / FILES["rental_slots"]).resolve()
+        if FILES.get("rental_destination_points"):
+            PATH_RENTAL_DESTINATION_POINTS = (
+                args.config.resolve().parent / FILES["rental_destination_points"]
+            ).resolve()
     else:
         PATH_HOUSEHOLDS = resolve_path(ACTIONS_DIR, FILES.get("households"), MODULES_ROOT)
         if not PATH_DEPTHS or not PATH_DEPTHS.exists():
@@ -635,6 +640,7 @@ def run_single_scenario(
         exposure = load_fixed_exposure(
             PATH_HOUSEHOLDS, source_years, coverage_mode=coverage_mode,
             rental_slots_path=PATH_RENTAL_SLOTS,
+            rental_destination_points_path=PATH_RENTAL_DESTINATION_POINTS,
         )
         STATE = exposure.state
         exposure.coverage.to_csv(OUTPUT_DIR / "exposure_coverage.csv", index=False)
@@ -655,6 +661,9 @@ def run_single_scenario(
             "rental_slots_sha256": rental_slots_sha256, "output_mode": output_mode,
             "source_revision": source_revision(ROOT), "config": CFG,
         }
+        if PATH_RENTAL_DESTINATION_POINTS is not None:
+            with PATH_RENTAL_DESTINATION_POINTS.open("rb") as source:
+                manifest["rental_destination_points_sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
         (OUTPUT_DIR / "exposure_manifest.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )

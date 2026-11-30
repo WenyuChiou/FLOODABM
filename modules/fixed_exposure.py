@@ -108,6 +108,7 @@ def load_fixed_exposure(
     *,
     coverage_mode: str = "strict",
     rental_slots_path: Path | None = None,
+    rental_destination_points_path: Path | None = None,
 ) -> FixedExposure:
     """Load and validate a fixed-location household exposure CSV.
 
@@ -215,6 +216,16 @@ def load_fixed_exposure(
         for year in years
     }
 
+    destination_ids = pd.Index([])
+    if rental_destination_points_path is not None:
+        destinations = _load_rental_destination_points(rental_destination_points_path, years, points)
+        destination_ids = destinations.index
+        points = pd.concat([points, destinations[_POINT_COLUMNS]]).sort_index()
+        depths = {
+            year: pd.concat([depth, destinations[depth.name]]).reindex(points.index)
+            for year, depth in depths.items()
+        }
+
     wide_columns = [
         column
         for column in kept.columns
@@ -226,7 +237,7 @@ def load_fixed_exposure(
         "missing_depth_years",
     ]
     state = kept.drop(columns=wide_columns + initial_location_details, errors="ignore")
-    rental_slots = _rental_slots(raw, kept, points, years, depths, rental_slots_path)
+    rental_slots = _rental_slots(raw, kept, points, years, depths, rental_slots_path, destination_ids)
     return FixedExposure(
         state=state,
         points=points,
@@ -393,6 +404,46 @@ def _coverage_table(raw: pd.DataFrame, included: pd.Series) -> pd.DataFrame:
     )
 
 
+def _load_rental_destination_points(
+    path: Path, years: tuple[int, ...], points: pd.DataFrame,
+) -> pd.DataFrame:
+    depth_cols = [f"depth_m_{year}" for year in years]
+    text_cols = ["exposure_point_id", "site_id", "tract_geoid", "location_source"]
+    coord_cols = ["longitude", "latitude"]
+    required = text_cols + coord_cols + ["inside_SFHA"] + depth_cols
+    raw = pd.read_csv(path, dtype="string")
+    missing = sorted(set(required) - set(raw.columns))
+    if missing:
+        raise ValueError(f"rental destination points missing columns: {missing}")
+    out = raw[required].copy()
+    for col in text_cols:
+        out[col] = _clean_strings(out[col])
+        if out[col].isna().any():
+            raise ValueError(f"rental destination points require {col}")
+    ids = out["exposure_point_id"]
+    if ids.duplicated().any() or ids.isin(points.index).any():
+        raise ValueError("rental destination exposure_point_id values must be unique and new")
+    if not out["site_id"].eq(ids).all():
+        raise ValueError("rental destination site_id must equal exposure_point_id")
+    if not out["tract_geoid"].isin(points["tract_geoid"]).all():
+        raise ValueError("rental destination tract_geoid is outside the study tracts")
+    for col in coord_cols + depth_cols:
+        out[col] = pd.to_numeric(out[col], errors="coerce").astype(float)
+        if not np.isfinite(out[col]).all():
+            raise ValueError(f"rental destination {col} must be finite")
+    if not out["longitude"].between(-180, 180).all() or not out["latitude"].between(-90, 90).all():
+        raise ValueError("rental destination longitude/latitude must be geographic coordinates")
+    if out[depth_cols].lt(0).any(axis=None):
+        raise ValueError("rental destination depths must be nonnegative")
+    out["inside_SFHA"] = _boolean_series(out["inside_SFHA"], "rental destination inside_SFHA").astype("int8")
+    existing = pd.MultiIndex.from_frame(points[coord_cols])
+    coordinates = pd.MultiIndex.from_frame(out[coord_cols])
+    if coordinates.has_duplicates or coordinates.isin(existing).any():
+        raise ValueError("rental destination coordinates repeat a point; use one point ID per building")
+    out["group"] = "renter"
+    return out.set_index("exposure_point_id")[_POINT_COLUMNS + depth_cols]
+
+
 def _rental_slots(
     raw: pd.DataFrame,
     kept: pd.DataFrame,
@@ -400,6 +451,7 @@ def _rental_slots(
     years: tuple[int, ...],
     depths: dict[int, pd.Series],
     rental_slots_path: Path | None,
+    destination_ids: pd.Index,
 ) -> pd.DataFrame:
     occupied_all = set(raw.loc[raw["unit_id"].notna(), "unit_id"])
     occupied = kept[
@@ -419,7 +471,9 @@ def _rental_slots(
             raise ValueError("explicit rental slot identifiers must be present and unique")
         if explicit["unit_id"].isin(occupied_all).any():
             raise ValueError("explicit rental slot IDs cannot duplicate occupied units")
-        mapped_points = raw.loc[raw["position_status"].eq("assigned_building"), "exposure_point_id"]
+        mapped_points = pd.Index(
+            raw.loc[raw["position_status"].eq("assigned_building"), "exposure_point_id"]
+        ).union(destination_ids)
         if not explicit["exposure_point_id"].isin(mapped_points).all():
             raise ValueError("explicit rental slots must reference exposure points with a mapped building")
         if not explicit["exposure_point_id"].map(points["group"]).eq("renter").all():

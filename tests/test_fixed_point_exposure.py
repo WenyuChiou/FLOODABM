@@ -44,6 +44,63 @@ def _write(tmp_path: Path, rows: list[dict]) -> Path:
     return path
 
 
+def _destination():
+    return {
+        "exposure_point_id": "mapped-vacant",
+        "site_id": "mapped-vacant",
+        "tract_geoid": "34013021300",
+        "longitude": -75.1,
+        "latitude": 40,
+        "inside_SFHA": 0,
+        "location_source": "NSI_2026",
+        "depth_m_2011": 0.0,
+        "depth_m_2012": 0.5,
+    }
+
+
+def test_destination_points_register_hazard_without_creating_households_or_units(tmp_path):
+    path = _write(tmp_path, [_row(1, group="renter")])
+    destinations = tmp_path / "destinations.csv"
+    pd.DataFrame([_destination()]).to_csv(destinations, index=False)
+    original = load_fixed_exposure(path, [2011, 2012])
+    expanded = load_fixed_exposure(path, [2011, 2012], rental_destination_points_path=destinations)
+    pd.testing.assert_frame_equal(original.state, expanded.state)
+    pd.testing.assert_frame_equal(original.coverage, expanded.coverage)
+    pd.testing.assert_frame_equal(original.rental_slots, expanded.rental_slots)
+    assert expanded.points.loc["mapped-vacant", "group"] == "renter"
+    assert expanded.depths[2012].loc["mapped-vacant"] == 0.5
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"exposure_point_id": "NSI26:1", "site_id": "NSI26:1"}, "unique and new"),
+        ({"longitude": -74.999}, "coordinates repeat"),
+        ({"site_id": "another-building"}, "site_id must equal"),
+        ({"inside_SFHA": 2}, "inside_SFHA"),
+        ({"tract_geoid": "34013021400"}, "outside the study tracts"),
+        ({"depth_m_2012": float("inf")}, "depth_m_2012 must be finite"),
+        ({"depth_m_2012": -1}, "depths must be nonnegative"),
+    ],
+)
+def test_invalid_destination_geography_or_hazard_is_rejected(tmp_path, changes, error):
+    path = _write(tmp_path, [_row(1, group="renter")])
+    destinations = tmp_path / "destinations.csv"
+    pd.DataFrame([{**_destination(), **changes}]).to_csv(destinations, index=False)
+    with pytest.raises(ValueError, match=error):
+        load_fixed_exposure(path, [2011, 2012], rental_destination_points_path=destinations)
+
+
+def test_destination_must_include_every_requested_depth_year(tmp_path):
+    path = _write(tmp_path, [_row(1)])
+    destinations = tmp_path / "destinations.csv"
+    row = _destination()
+    del row["depth_m_2012"]
+    pd.DataFrame([row]).to_csv(destinations, index=False)
+    with pytest.raises(ValueError, match="missing columns.*depth_m_2012"):
+        load_fixed_exposure(path, [2011, 2012], rental_destination_points_path=destinations)
+
+
 def test_loads_stable_state_points_depths_and_renter_slots(tmp_path):
     rows = [_row(2, group="renter"), _row(1)]
     exposure = load_fixed_exposure(_write(tmp_path, rows), [2012, 2011])

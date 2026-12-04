@@ -138,6 +138,48 @@ def test_finance_plots_use_household_weights_from_tract_output(tmp_path):
     assert list(root.rglob("payout_owner_renter.png"))
 
 
+
+def test_redirected_finance_plots_keep_flood_damage_rate_lines(tmp_path, monkeypatch):
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
+
+    from utils.fixed_point_outputs import render_fixed_point_plots
+
+    run = tmp_path / "run"
+    finance = run / "finance"
+    damage = run / "vulnerability" / "flood_damage"
+    finance.mkdir(parents=True)
+    damage.mkdir(parents=True)
+    tract = "34031000100"
+    pd.DataFrame({
+        "year": [2011], "tract_geoid": [tract],
+        "owner_households": [8], "renter_households": [10],
+        "owner_premium_total_usd": [300], "renter_premium_total_usd": [120],
+        "owner_oop_total_usd": [400], "renter_oop_total_usd": [100],
+        "owner_payout_total_usd": [800], "renter_payout_total_usd": [200],
+    }).to_csv(finance / "finance_tract_all_years.csv", index=False)
+    pd.DataFrame({
+        "year": [2011, 2011], "tract_geoid": [tract, tract],
+        "identity": ["owner", "renter"], "damage_usd": [2000, 1250],
+    }).to_csv(damage / "flood_damage_tract_ALL_years.csv", index=False)
+    (run / "exposure_manifest.json").write_text('{"source_year_by_year":{"2011":2011}}', encoding="utf-8")
+    (run / "tp_traj.csv").write_text("year,tract_geoid,TP_owner,TP_renter\n", encoding="utf-8")
+
+    rate_lines = {"OOP rate (OOP / flood damage)": [], "Payout rate": []}
+    plot = Axes.plot
+
+    def capture_rate(ax, *args, **kwargs):
+        label = kwargs.get("label")
+        if label in rate_lines:
+            rate_lines[label].append(list(args[1]))
+        return plot(ax, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "plot", capture_rate)
+    monkeypatch.setattr(Figure, "savefig", lambda *args, **kwargs: None)
+    render_fixed_point_plots(run, tmp_path / "figures", all_plots=True)
+
+    assert rate_lines == {"OOP rate (OOP / flood damage)": [[0.2], [0.08]], "Payout rate": [[0.4], [0.16]]}
+
 @pytest.mark.parametrize("combined", [False, True])
 def test_annual_finance_plots_keep_years_after_all_buyouts(tmp_path, combined):
     from utils.plots import (

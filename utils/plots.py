@@ -1409,6 +1409,8 @@ def plot_fin_cost_owner_renter(
     drop_years=(),
     severe_years=(2011, 2014, 2021),
     poster: bool = False,
+    *,
+    run_dir: Path | None = None,
 ) -> None:
     """
     (a) Homeowner / (b) Renter
@@ -1495,7 +1497,7 @@ def plot_fin_cost_owner_renter(
     oop_tot_R = _series_tot_oop("renter")
 
     # --------- 讀取 flood damage（分 owner / renter；總額）---------
-    owner_all, renter_all, _both_all = _read_damage_all_tables(fig_root)
+    owner_all, renter_all, _both_all = _read_damage_all_tables(fig_root, run_dir=run_dir)
     dmg_O = (owner_all.groupby("year")["damage_usd"].sum() if not owner_all.empty
              else pd.Series(dtype=float))
     dmg_R = (renter_all.groupby("year")["damage_usd"].sum() if not renter_all.empty
@@ -1597,6 +1599,7 @@ def plot_payout_owner_renter(
     show_rate: bool = False,           # ← 開關：是否加右軸 payout rate 折線
     rate_ylim: Optional[Tuple[float,float]] = (0, 0.4),  # 例如 (0,1.0)
     poster: bool = False,
+    run_dir: Path | None = None,
 ) -> None:
     """
     (a) Homeowner / (b) Renter
@@ -1673,7 +1676,7 @@ def plot_payout_owner_renter(
     # ---------- 讀取 flood damage（tract 級 → 年度總額） ----------
     own_dmg, ren_dmg = None, None
     if show_rate:
-        owner_all, renter_all, _ = _read_damage_all_tables(fig_root)
+        owner_all, renter_all, _ = _read_damage_all_tables(fig_root, run_dir=run_dir)
         own_dmg = owner_all.groupby("year")["damage_usd"].sum() if not owner_all.empty else pd.Series(dtype=float)
         ren_dmg = renter_all.groupby("year")["damage_usd"].sum() if not renter_all.empty else pd.Series(dtype=float)
 
@@ -3457,13 +3460,15 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
         
         # Finance timeseries plots (user requested)
         try:
-            plot_fin_cost_owner_renter(fin_dir, fig_root, drop_years=(), severe_years=severe_years)
+            plot_fin_cost_owner_renter(fin_dir, fig_root, severe_years=severe_years, run_dir=run_dir)
         except Exception as e:
             print(f"[warn] plot_fin_cost_owner_renter failed: {e}")
         
         try:
-            plot_payout_owner_renter(fin_dir, fig_root, drop_years=(), severe_years=severe_years,
-                                    show_rate=True, rate_ylim=(0, 1.0), poster=poster)
+            plot_payout_owner_renter(
+                fin_dir, fig_root, severe_years=severe_years, show_rate=True,
+                rate_ylim=(0, 1.0), poster=poster, run_dir=run_dir,
+            )
         except Exception as e:
             print(f"[warn] plot_payout_owner_renter failed: {e}")
         
@@ -3475,9 +3480,10 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
     elif has_tract_data:
         # Fallback to tract-level plots
         print("[info] Using tract-level data for finance plots (summary/minimal mode)")
-        plot_fin_cost_owner_renter(fin_dir, fig_root, severe_years=severe_years)
+        plot_fin_cost_owner_renter(fin_dir, fig_root, severe_years=severe_years, run_dir=run_dir)
         plot_payout_owner_renter(
-            fin_dir, fig_root, severe_years=severe_years, show_rate=True, rate_ylim=(0, 1.0), poster=poster,
+            fin_dir, fig_root, severe_years=severe_years, show_rate=True,
+            rate_ylim=(0, 1.0), poster=poster, run_dir=run_dir,
         )
         plot_cumulative_payout_from_tract(fin_dir, fig_root, severe_years=severe_years)
         plot_flood_damage_by_group_from_tract(fin_dir, fig_root, severe_years=severe_years)

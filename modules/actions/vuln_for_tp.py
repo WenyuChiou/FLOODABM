@@ -289,7 +289,12 @@ def compute_fixed_point_losses(
     ffe_ft: float,
     owner_contents_ratio: float,
 ) -> tuple[pd.DataFrame, dict[str, float]]:
-    """Compute event losses once and aggregate the same losses into tract TP ratios."""
+    """Join event depths by household ID and calculate gross losses in kUSD.
+
+    Use the current elevation and assets. Owner losses include structure
+    and contents, and renter losses cover contents. Return the event ledger
+    and a tract loss-to-assets ratio for tract-based TP and diagnostics.
+    """
     if not np.isfinite([ffe_ft, owner_contents_ratio]).all() or min(ffe_ft, owner_contents_ratio) < 0:
         raise ValueError("Fixed-point floor height and contents ratio must be finite and nonnegative")
     if len(state) != len(event_depths) or not state["i"].is_unique:
@@ -318,7 +323,8 @@ def compute_fixed_point_losses(
     event["gross_contents_loss_kUSD"] = losses["gross_contents_loss"].where(~dry, 0.0)
     event["gross_total_kUSD"] = event["gross_structure_loss_kUSD"] + event["gross_contents_loss_kUSD"]
     tract = (
-        event.assign(eligible_asset_kUSD=cat["rcv_kUSD"] + cat["contents_kUSD"])
+        event[["tract_geoid", "gross_total_kUSD"]]
+        .assign(eligible_asset_kUSD=cat["rcv_kUSD"] + cat["contents_kUSD"])
         .groupby("tract_geoid")[["gross_total_kUSD", "eligible_asset_kUSD"]]
         .sum()
     )
@@ -442,21 +448,14 @@ def _export_tract_flood_damage(
     state_with_damage: pd.DataFrame,
     year: int,
     out_root: Path | None,
+    *,
+    save_breakdown: bool = True,
 ) -> pd.DataFrame | None:
-    """Export yearly damage files, or return one tract-level table when out_root is None.
-    
-    Creates files in out_root/vulnerability/flood_damage/:
-    - flood_damage_tract_owner_breakdown_{year}.csv
-    - flood_damage_tract_renter_breakdown_{year}.csv
-    - flood_damage_tract_both_breakdown_{year}.csv
-    - flood_damage_tract_owner_{year}.csv (simplified)
-    - flood_damage_tract_renter_{year}.csv (simplified)
-    - flood_damage_tract_both_{year}.csv (simplified)
-    
-    Args:
-        state_with_damage: State DataFrame with damage columns
-        year: Simulation year
-        out_root: Root output directory, or None for the in-memory aggregate.
+    """Return or write annual tract damage amounts in USD.
+
+    out_root=None returns one table with owner, renter, and combined amounts.
+    When writing to disk, use save_breakdown to include annual structure and
+    contents components alongside the annual totals.
     """
     df = state_with_damage
     
@@ -520,10 +519,11 @@ def _export_tract_flood_damage(
     out_dir = out_root / "vulnerability" / "flood_damage"
     out_dir.mkdir(parents=True, exist_ok=True)
     for group, table in tables.items():
-        table.sort_values("tract_geoid").to_csv(
-            out_dir / f"flood_damage_tract_{group}_breakdown_{year}.csv",
-            index=False, encoding="utf-8-sig",
-        )
+        if save_breakdown:
+            table.sort_values("tract_geoid").to_csv(
+                out_dir / f"flood_damage_tract_{group}_breakdown_{year}.csv",
+                index=False, encoding="utf-8-sig",
+            )
         table[["tract_geoid", "year", "total_usd"]].rename(columns={"total_usd": "damage_usd"}).to_csv(
             out_dir / f"flood_damage_tract_{group}_{year}.csv",
             index=False, encoding="utf-8-sig",

@@ -457,7 +457,13 @@ update_tract_tp_mg_nmg = update_tract_tp_owner_renter
 # =============================================================================
 
 def household_event_loss_ratios(finance: pd.DataFrame) -> pd.Series:
-    """Return pre-insurance damage divided by exposed assets, keyed by household ID."""
+    """Return the event's gross loss divided by exposed assets, indexed by i.
+
+    Owner exposure is building replacement value plus contents. Renter
+    exposure is contents only. Both are in kUSD, so the result is unitless.
+    The numerator precedes insurance. Zero exposure with zero loss yields
+    zero, and the ratio used for TP is bounded to [0, 1].
+    """
     event = finance.set_index("i", verify_integrity=True)
     if event.index.hasnans or not event["identity"].isin(["owner", "renter"]).all():
         raise ValueError("Household TP requires a household ID and recognized tenure")
@@ -485,11 +491,11 @@ def update_household_tp(
     reset_clock_on_flood: bool = False,
     flood_ratio_threshold: float = 0.0,
 ) -> pd.DataFrame:
-    """Update TP at the household level (not tract level).
+    """Update threat perception and the flood clock for each household.
 
-    Each household has its own TP, PA, SC, t_clock values.
-    Decay and shock use the same math as the tract-level version,
-    but are applied to per-household arrays vectorized by group.
+    Align event ratios to active IDs before applying tenure-specific shocks,
+    thresholds, and decay. In the legacy path, each household receives the
+    ratio of its tract. Both paths retain the household behavioral inputs.
 
     Args:
         state: Household DataFrame with columns TP, PA_init, SC_init, t_clock, group, tract_geoid

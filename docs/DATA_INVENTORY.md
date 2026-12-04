@@ -69,6 +69,14 @@ file is recorded in the manifest for provenance only.
 | Former `scripts/paper_figures/` | These scripts used older ensembles and figure numbering, or produced exploratory figures that are not in the revised manuscript, supporting information, or response. Use the [revised figure guide](WRR_FIGURE_CHECKS.md) and [threshold sensitivity reconstruction commands](REPRODUCIBILITY.md#recompute-the-threshold-sensitivity-series-figures-s4-and-s5) instead. The historical scripts remain in Git. |
 | Former `scripts/sensitivity/` | Older standalone sweeps and the initial-insurance experiments predate the revised sensitivity design. The older combined runner could temporarily rewrite the benchmark YAML and household CSV. Use the [reconstruction guide](REPRODUCIBILITY.md#recompute-the-threshold-sensitivity-series-figures-s4-and-s5) for the published analyses or the [scenario guide](SCENARIOS.md#4-other-scenario-levers-cli-flags-and-parameters) for new runs. The old tools remain in Git history. |
 
+The residence-point runner uses `main.py` and `modules.finance`. Direct imports of
+`modules.finance.finance` and the old `run_loop_mgmix_fast` driver are deprecated
+and retain their historical behavior. The `run_one_year_mgmix_fast` name remains
+an alias for saved analyses. Published reproduction still uses the tagged release
+and its original CSV layout. The published adoption and TP builders use the
+`decisions_mgmix_YYYY.csv` detail files, and the sensitivity builders use
+`finance/finance_tract_YYYY.csv`.
+
 The published YAML contains only the shipped model settings and input paths.
 It no longer lists unused Beta parameters, a separate owner-share table,
 unshipped hazard defaults, or unshipped model variants.

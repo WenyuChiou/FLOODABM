@@ -75,15 +75,18 @@ def run_finance_for_year(
     ffe_ft: float = 0.5,
     fixed_point: bool = False,
     save_tract_csv: bool = True,
+    include_household_usd: bool = True,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """Settle an event and return the household and tract finance ledgers.
+
+    Fixed-point mode uses the supplied point losses and event-year policy.
+    Grid-depth mode supports the legacy decision gating. save_csv enables
+    the household export, compact_output trims that CSV, and
+    include_household_usd controls USD aliases in the returned household
+    ledger. Tract results retain both units.
     """
-    Apply insurance financials for a single simulation year.
-    
-    Args:
-        ...
-        compact_output: If True, drop redundant columns (e.g. *_usd) to save space
-        ...
-    """
+    if not include_household_usd and save_csv and not compact_output:
+        raise ValueError("Full household finance CSVs require household USD columns")
     if fixed_point and not save_csv:
         finance_cols = {
             "i", "group", "identity", tract_col, "has_FI", "event_depth_m",
@@ -162,6 +165,7 @@ def run_finance_for_year(
         gate_by_decisions=gate_by_decisions,
         premium=premium,
         owner_insures_both=owner_insures_both,
+        include_usd=include_household_usd,
         colmap={
             "gross_structure_loss": "gross_structure_loss",
             "gross_contents_loss": "gross_contents_loss",
@@ -170,17 +174,15 @@ def run_finance_for_year(
 
     if fixed_point:
         FIN_HH["uncompensated_loss_kUSD"] = FIN_HH["gross_total_kUSD"] - FIN_HH["payout_total_kUSD"]
-        FIN_HH["uncompensated_loss_usd"] = FIN_HH["uncompensated_loss_kUSD"] * 1000.0
+        if include_household_usd:
+            FIN_HH["uncompensated_loss_usd"] = FIN_HH["uncompensated_loss_kUSD"] * 1000.0
 
-    # ---- Aggregate to tract level ----
-    FIN_TRACT = aggregate_by_tract(FIN_HH, tract_col=tract_col, complete_schema=fixed_point)
-
-    tenure_finance = _aggregate_tenure_financials(FIN_HH, tract_col)
-    FIN_TRACT = FIN_TRACT.merge(tenure_finance, on=tract_col, how="left", validate="one_to_one")
-    if fixed_point:
-        uncompensated = FIN_HH.groupby(tract_col, as_index=False)["uncompensated_loss_kUSD"].sum()
-        FIN_TRACT = FIN_TRACT.merge(uncompensated, on=tract_col, how="left", validate="one_to_one")
-        FIN_TRACT["uncompensated_loss_usd"] = FIN_TRACT["uncompensated_loss_kUSD"] * 1000.0
+    FIN_TRACT = aggregate_by_tract(
+        FIN_HH, tract_col=tract_col, complete_schema=fixed_point, fixed_point_finance=fixed_point,
+    )
+    if not fixed_point:
+        tenure_finance = _aggregate_tenure_financials(FIN_HH, tract_col)
+        FIN_TRACT = FIN_TRACT.merge(tenure_finance, on=tract_col, how="left", validate="one_to_one")
 
     # ---- Save complete CSV outputs ----
     if save_csv and output_dir is not None:

@@ -11,9 +11,6 @@ Units: all monetary values are in kUSD (thousands of USD).
 
 from __future__ import annotations
 
-import os
-import sys
-from pathlib import Path
 from typing import Dict, Optional, Any
 
 import numpy as np
@@ -28,14 +25,6 @@ __all__ = [
 ]
 
 KUSD_EPS = 1e-9  # small epsilon to guard floating round-off in kUSD
-
-
-def _import_vuln(modules_root: Path):
-    """Import vulnerability module from project structure."""
-    vul_root = modules_root / "vulnerability"
-    sys.path.insert(0, str(vul_root))
-    from vulnerability import Vulnerability  # type: ignore
-    return Vulnerability
 
 
 def _safe_series(df: pd.DataFrame, name: str, default: float) -> pd.Series:
@@ -74,14 +63,14 @@ def _apply_policy_fills(
         if col not in out.columns:
             out[col] = np.nan
 
-    def _set_where(col: str, values: pd.Series, mask: Optional[pd.Series] = None):
+    def _set_where(col: str, value: float, mask: Optional[pd.Series] = None) -> None:
         if mask is None:
-            mask = pd.Series([True] * len(out), index=out.index)
-        if policy_overwrite:
-            out.loc[mask, col] = values.loc[mask]
-        else:
-            to_fill = mask & out[col].isna()
-            out.loc[to_fill, col] = values.loc[to_fill]
+            if policy_overwrite:
+                out.loc[:, col] = value
+            else:
+                out.loc[out[col].isna(), col] = value
+            return
+        out.loc[mask if policy_overwrite else mask & out[col].isna(), col] = value
 
     # (2) scalar constants
     scalar_keys = ["limit_structure_kUSD", "deductible_structure_kUSD",
@@ -89,7 +78,7 @@ def _apply_policy_fills(
     for sk in scalar_keys:
         if sk in policy and isinstance(policy[sk], (int, float)):
             val = float(policy[sk])
-            _set_where(colnames[sk], pd.Series(val, index=out.index))
+            _set_where(colnames[sk], val)
 
     # (3) identity-level fills
     for id_key in ["owner", "renter", "unknown"]:
@@ -98,7 +87,7 @@ def _apply_policy_fills(
             for sk in scalar_keys:
                 if sk in policy[id_key]:
                     val = float(policy[id_key][sk])
-                    _set_where(colnames[sk], pd.Series(val, index=out.index), mask=mask)
+                    _set_where(colnames[sk], val, mask=mask)
 
     # (4) keyed mapping
     if isinstance(policy.get("data"), dict):
@@ -141,21 +130,13 @@ def apply_financials(
     gate_by_decisions: bool = True,
     premium: Optional[Dict[str, Any]] = None,
     owner_insures_both: bool = False,
+    include_usd: bool = True,
 ) -> pd.DataFrame:
-    """
-    Apply insurance financials at the household level.
-    
-    Steps:
-      1) fill policy columns (limits/deductibles)
-      2) compute RAW payouts per coverage (structure/contents), UNgated
-      3) apply identity gating (owners: structure; renters: contents)
-      4) apply decision gating (no FI => payouts=0)
-      5) compute OOP = loss - payout
-      6) compute premiums (structure/contents)
-      7) derive totals + USD columns
-      
-    Returns:
-        DataFrame with payout_*, oop_*, premium_* (kUSD & USD), has_claim, gross_total.
+    """Apply policy terms, premiums, and loss balances to a household ledger.
+
+    OOP reports the balance for insured households under the benchmark
+    convention. The caller computes gross loss less payout for all households
+    separately. include_usd adds unit-converted columns to the kUSD ledger.
     """
     # Import at runtime to avoid circular imports
     from .decisions import _apply_decisions_gating, _infer_year_from_df
@@ -287,15 +268,15 @@ def apply_financials(
             if col not in out.columns:
                 out[col] = 0.0
 
-    # ---- (7) USD columns ----
-    for col in [
-        "gross_structure_loss_kUSD", "gross_contents_loss_kUSD", "gross_total_kUSD",
-        "payout_structure_kUSD", "payout_contents_kUSD", "payout_total_kUSD",
-        "oop_structure_kUSD", "oop_contents_kUSD", "oop_total_kUSD",
-        "premium_structure_kUSD", "premium_contents_kUSD", "premium_total_kUSD",
-    ]:
-        if col in out.columns:
-            out[col.replace("_kUSD", "_usd")] = pd.to_numeric(out[col], errors="coerce").fillna(0.0) * 1000.0
+    if include_usd:
+        for col in (
+            "gross_structure_loss_kUSD", "gross_contents_loss_kUSD", "gross_total_kUSD",
+            "payout_structure_kUSD", "payout_contents_kUSD", "payout_total_kUSD",
+            "oop_structure_kUSD", "oop_contents_kUSD", "oop_total_kUSD",
+            "premium_structure_kUSD", "premium_contents_kUSD", "premium_total_kUSD",
+        ):
+            if col in out.columns:
+                out[col.replace("_kUSD", "_usd")] = pd.to_numeric(out[col], errors="coerce").fillna(0.0) * 1000.0
 
     # Ensure components exist
     out["gross_structure_loss_kUSD"] = pd.to_numeric(

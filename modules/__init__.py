@@ -11,7 +11,7 @@ Subpackages:
     vulnerability: Flood damage estimation
 
 Example:
-    >>> from modules.actions import run_one_year_mgmix_fast
+    >>> from modules.actions import run_household_decisions_for_year
     >>> from modules.finance import run_finance_for_year
 """
 

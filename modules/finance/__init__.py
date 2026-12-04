@@ -24,8 +24,7 @@ from .aggregation import aggregate_by_tract, detect_tract_column
 from .runner import run_finance_for_year
 from .premium import compute_premiums_per_household
 
-# Backward compatibility: also expose from legacy finance.py (will be deprecated)
-# For now, keep finance.py content as-is for any direct imports
+# Historical direct imports of modules.finance.finance remain available separately.
 
 __all__ = [
     "apply_financials",

@@ -1,0 +1,111 @@
+# Verified WRR residence-point settings for 2011–2023.
+# Place this YAML beside the checksum-verified household and rental CSVs.
+action_dynamics:
+  apply_BP: true
+  apply_RL: true
+  bp_backfill: false
+  bp_sampler: lognorm_from_totals
+  eh_cap_ft: 8.0
+  eh_once_max_ft: 5.0
+  eh_once_min_ft: 5.0
+  eh_one_time: true
+  eh_step_ft: 1.0
+  rl_backfill: false
+decision_threshold: 0.0
+draw_bounds:
+  BP:
+  - 0.25
+  - 0.65
+  EH:
+  - 0.3
+  - 0.6
+  FI:
+  - 0.35
+  - 0.55
+  FI_renter:
+  - 0.7
+  - 0.9
+  RL:
+  - 0.3
+  - 0.95
+files:
+  households: agent_initial_state_fixed_locations_with_fi_52141.csv
+  rental_slots: assumed_shared_rental_slots.csv
+finance:
+  default_premium:
+    contents_share: 0.3
+    rate_bldg_1k: 3.6
+    rate_cont_1k: 5.0
+    reserve: 1.15
+    small_fee_usd: 100.0
+  owner_insurance_contents:
+    owner_contents_ratio: 0.57
+    owner_insures_both: true
+  premium_by_state:
+    NEW JERSEY:
+      rate_bldg_1k: 3.555
+      rate_cont_1k: 4.977
+    NEW YORK:
+      rate_bldg_1k: 3.665
+      rate_cont_1k: 5.131
+flood:
+  FFE_ft: 1.0
+  depth_threshold_m: null
+  ratio_threshold: 0.1
+  ratio_threshold_owner: 0.1
+  ratio_threshold_renter: 0.1
+hazard:
+  coverage_mode: complete_cohort
+  depths_mode: fixed_point
+output:
+  enable_plots: false
+paths:
+  outputs_root: ../../outputs
+policy:
+  coinsurance:
+    enabled: false
+    rate: 0.8
+  deductible_contents_kUSD: 1.0
+  deductible_structure_kUSD: 1.0
+  limit_contents_kUSD: 100.0
+  limit_structure_kUSD: 250.0
+  owner:
+    deductible_structure_kUSD: 1.0
+  renter:
+    deductible_contents_kUSD: 1.0
+seed: 90334
+sfha_initialization:
+  assignment_seed: 20260817
+  attribute: inside_SFHA
+  enabled: true
+  fi_draw_bounds_inside:
+  - 0.35
+  - 0.45
+  shares_file: config/sfha_shares.csv
+tp_config:
+  loss_ratio_source: household
+  clip_hi: 1.0
+  clip_lo: 0.0
+  shock_mode: additive
+  shock_scale_owner: 0.3
+  shock_scale_renter: 0.3
+  shock_timing: end
+  skip_decay_on_shock: true
+tp_decay_params:
+  owner:
+    alpha: 0.5
+    beta: 0.2167
+    k: 0.03
+    tau0: 1.0
+    tau_inf: 33.2589
+  renter:
+    alpha: 0.35
+    beta: 0.1
+    k: 0.01
+    tau0: 1.0
+    tau_inf: 46.0431
+years:
+  end: 2023
+  mode: span
+  start: 2011
+years_step: 1.0

@@ -47,6 +47,8 @@ Key APIs:
 
 from __future__ import annotations
 
+from warnings import warn as _warn
+
 import os
 from pathlib import Path as _Path
 from typing import Dict, Optional, Any, List, Tuple
@@ -60,6 +62,9 @@ from .aggregation import detect_tract_column
 import sys
 
 __all__ = ["apply_financials", "aggregate_by_tract", "detect_tract_column"]
+
+_warn("modules.finance.finance is retained for historical analyses. Import modules.finance for new work.",
+      DeprecationWarning, stacklevel=2)
 
 KUSD_EPS = 1e-9  # small epsilon to guard floating round-off in kUSD
 

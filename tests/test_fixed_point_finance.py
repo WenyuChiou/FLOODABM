@@ -332,6 +332,10 @@ def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path, sce
         "exposure_coverage.csv",
     }
     assert list((full / "finance").glob("finance_households_*.csv"))
+    damage_dir = Path("vulnerability/flood_damage")
+    assert (summary / damage_dir / "flood_damage_tract_owner_2011.csv").is_file()
+    assert not list((summary / damage_dir).glob("*_breakdown_*.csv"))
+    assert (full / damage_dir / "flood_damage_tract_owner_breakdown_2011.csv").is_file()
     for path in (summary / "finance").glob("finance_tract_*.csv"):
         assert path.read_bytes() == (full / "finance" / path.name).read_bytes()
 
@@ -418,6 +422,10 @@ def test_finance_export_preserves_single_tenure_and_empty_schema(tmp_path, group
     )
     pd.testing.assert_frame_equal(detail_hh, compact_hh, check_exact=True)
     pd.testing.assert_frame_equal(detail_tract, compact_tract, check_exact=True)
+    minimal_hh, minimal_tract = run_finance_for_year(**common, save_csv=False, include_household_usd=False)
+    assert not any(column.endswith("_usd") for column in minimal_hh.columns)
+    pd.testing.assert_frame_equal(minimal_hh, detail_hh[list(minimal_hh.columns)], check_exact=True)
+    pd.testing.assert_frame_equal(minimal_tract, detail_tract, check_exact=True)
     # Premiums are emitted even when no premium schedule is supplied.
     assert {"premium_structure_kUSD", "premium_contents_kUSD", "payout_total_kUSD", "oop_total_kUSD"} <= set(compact_hh)
     assert "payout_total_usd" in compact_hh

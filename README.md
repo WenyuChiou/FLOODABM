@@ -17,7 +17,7 @@ FLOODABM simulates how homeowners and renters make flood adaptation decisions ac
 | Buyout Program (BP) | Homeowners | Government acquisition that removes the structure from the floodplain |
 | Relocation (RL) | Renters | Move to a different tract to reduce flood exposure |
 
-The flood model calculates household losses. A separate tract-level ground-up loss (GUL) ratio informs the household threat-perception (TP) update. Adaptation decisions then change insurance, vulnerability, or exposure for the next year.
+The flood model calculates household losses. The public tract-depth benchmark updates household threat perception (TP) with a tract-level ground-up loss (GUL) ratio. The optional household-point TP configuration uses each household's own GUL and exposed asset value. Adaptation decisions then change insurance, vulnerability, or exposure for the next year.
 
 ## Project Structure
 
@@ -64,7 +64,7 @@ The separate `requirements.txt` is for optional legacy plotting and data prepara
 
 ## Data Requirements
 
-All input data required to run the simulation are included in the `config/` directory:
+The public tract-depth benchmark has all required inputs in the `config/` directory:
 
 - `abm_params.yaml` -- simulation parameters (TP decay, action bounds, NFIP rates)
 - `households_for_abm_sfha.csv` -- current household inventory (52,141 households across 27 tracts), including the binary `inside_SFHA` attribute and the SFHA-specific initial FI status
@@ -74,7 +74,7 @@ All input data required to run the simulation are included in the `config/` dire
 - `overall_md_mean_by_tract_2011_2023.json` -- mean flood depths per tract-year from the CAT model
 - `depth_distribution_by_tract_year.csv` -- grid-cell depth distributions used to sample household depths
 
-The repository includes the fitted models and the tract-area initialization. See the [simulation guide](docs/REPRODUCIBILITY.md) for the run commands and output checks.
+The repository includes the fitted models and tract-area initialization. The optional fixed-point scenario uses a household-location CSV that you prepare locally with point-year depths and SFHA flags. See the [tract-depth reproduction guide](docs/REPRODUCIBILITY.md) and the [fixed-point input guide](docs/FIXED_POINT_SIMULATION.md#prepare-the-household-locations).
 
 ## Quick Start
 
@@ -207,7 +207,7 @@ If you use FLOODABM, cite the paper and the software version you ran:
 
 > Chiou, W., Yang, Y. C. E., Tanaka, T., Jamrussri, S., & Feng, S. (2026). *FLOODABM: A coupled agent-based and catastrophe flood modeling framework for household flood adaptation* (v1.1.0) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24451590
 
-Version 1.0.0 remains available as the [original-submission archive](https://doi.org/10.5281/zenodo.20587986).
+For v1.2.0, use the citation metadata in this checkout and the [GitHub release](https://github.com/WenyuChiou/FLOODABM/releases/tag/v1.2.0). Version 1.0.0 remains available as the [original-submission archive](https://doi.org/10.5281/zenodo.20587986).
 
 ## License
 

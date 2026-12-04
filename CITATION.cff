@@ -20,9 +20,9 @@ authors:
     affiliation: "Disaster Prevention Research Institute, Kyoto University"
 license: MIT
 repository-code: "https://github.com/WenyuChiou/FLOODABM"
-url: "https://github.com/WenyuChiou/FLOODABM/releases/tag/v1.1.0"
-version: v1.1.0
-date-released: "2026-11-22"
+url: "https://github.com/WenyuChiou/FLOODABM/releases/tag/v1.2.0"
+version: v1.2.0
+date-released: "2026-12-04"
 keywords:
   - agent-based model
   - flood risk

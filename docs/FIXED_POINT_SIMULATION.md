@@ -31,7 +31,14 @@ Use a fresh output directory for each scenario. Run `baseline` and `worst` with 
 
 ## Inputs and coverage
 
-The household file contains stable `i`, `tract_geoid`, `group`, household asset values and behavioral initialization, `has_FI`, `eh_done`, `elev_ft_total`, longitude/latitude, `inside_SFHA`, assigned or proxy point identity, and the matching `depth_m_YYYY` and `depth_status_YYYY` columns. `valid` includes a measured zero. Blanks have an explicit nonvalid status. Each point-year can be shared by several households and must have the same depth, status and geographic attributes at that point. Support depths are meters.
+### Prepare the household locations
+
+1. Prepare the geospatial joins locally. Assign each household a residential building or an explicitly designated proxy point. Store the resulting WGS84 longitude and latitude, 11-digit tract GEOID, and a 0/1 `inside_SFHA` flag. Derive the flag from the FEMA flood-zone layer and sample the flood-depth raster at the same point for each source year. The model consumes these prepared values from the CSV.
+2. Use one row per household with a stable `i`, `group` of `owner` or `renter`, and the household's model attributes. For `position_status=assigned_building`, set `exposure_point_id` equal to `site_id`, set `location_source`, and give each occupied unit a unique `unit_id` in the form `<site_id>/<unit>`. For `position_status=proxy_exposure`, set `exposure_point_id` equal to `donor_site_id` and leave `site_id` and `unit_id` blank. A proxy supplies flood exposure only.
+3. Include `depth_coverage` and one `depth_m_YYYY` and `depth_status_YYYY` pair for each source year. Use meters. A measured zero is `valid`. Leave the depth blank for `outside_extent`, `raster_nodata`, or `invalid_raster_value`. Households sharing a point must agree on tract, tenure, coordinates, SFHA, and all point-year depths and statuses.
+4. Keep the model attributes and initialization in the household CSV, including `rcv_kUSD`, `contents_kUSD`, `has_FI`, `eh_done` and `elev_ft_total`. Point `files.households` in the YAML at this CSV and set `hazard.depths_mode: fixed_point`. The runner looks up the active household's `exposure_point_id` and uses its depth for the event's source year.
+
+The source archive includes the configuration and CSV input contract for this mode. The original NSI building inventory, FEMA layers, study flood-depth rasters, and prepared study point files are kept in the local research archive.
 
 `strict` requires valid depth data throughout the requested run for every household. `complete_cohort` selects one fixed set of households with data for every required source year and writes `exposure_coverage.csv` with included and excluded counts. It never substitutes zero for missing depth. A shortened run can have a different cohort. Report the actual scope recorded in the run manifest.
 

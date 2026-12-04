@@ -85,6 +85,7 @@ def run_household_decisions_for_year(
     idxer=None,
     w_vec: np.ndarray | None = None,
     transition: Callable[[pd.DataFrame, pd.DataFrame], tuple[pd.DataFrame, pd.DataFrame, dict]] | None = None,
+    ratio_by_household: pd.Series | None = None,
 ):
     """
     Return (decisions_df, state_next, changes) using household-level psychology.
@@ -99,6 +100,7 @@ def run_household_decisions_for_year(
         params_renter=params_renter,
         cfg=tp_cfg,
         ratio_by_tract=ratio_by_tract,
+        ratio_by_household=ratio_by_household,
         shock_if_ratio_gt0=True,
         years_step=years_step,
         reset_clock_on_flood=reset_clock_on_flood,

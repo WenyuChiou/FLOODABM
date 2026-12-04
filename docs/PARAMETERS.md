@@ -40,6 +40,7 @@ recalibration.
 | Lever | Where | Purpose |
 |---|---|---|
 | `tp_config.shock_scale_owner/renter`, `shock_timing` | YAML / `--shock-owner`, `--shock-renter` | Threat-perception reactivity to floods |
+| `tp_config.loss_ratio_source` | YAML | `tract` (default) uses the tract loss ratio. `household` uses event gross loss divided by exposed assets, and requires `hazard.depths_mode: fixed_point`. |
 | `flood.ratio_threshold(_owner/_renter)` | YAML / `--thr-owner`, `--thr-renter` | Loss-ratio that triggers action |
 | `draw_bounds` (FI/EH/BP/RL), `decision_threshold` | YAML / `--decision-threshold` | Adoption acceptance window / stochasticity |
 | `policy` (deductibles, limits, coinsurance) | YAML | The insurance design you sweep |

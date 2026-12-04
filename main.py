@@ -125,7 +125,7 @@ from modules.actions.vuln_for_tp import (
     _attach_hh_flood_damage,
     _export_tract_flood_damage,
 )
-from modules.actions.tp import TPConfig, TPGroupParams
+from modules.actions.tp import TPConfig, TPGroupParams, household_event_loss_ratios
 from modules.actions.decision import (
     load_predictors, _init_fi_flags_from_yaml,
 )
@@ -405,6 +405,11 @@ def run_single_scenario(
     if depths_mode not in {"grid_hist", "fixed_point"}:
         ap.error(f"Unknown hazard.depths_mode: {depths_mode}")
     fixed_point = depths_mode == "fixed_point"
+    tp_loss_ratio_source = (CFG.get("tp_config") or {}).get("loss_ratio_source", "tract")
+    if tp_loss_ratio_source not in ("tract", "household"):
+        ap.error(f"Unknown tp_config.loss_ratio_source: {tp_loss_ratio_source}")
+    if tp_loss_ratio_source == "household" and not fixed_point:
+        ap.error("tp_config.loss_ratio_source: household requires hazard.depths_mode: fixed_point")
     if fixed_point and (not args.out_root or args.wrr_s4_case is not None):
         ap.error("fixed_point requires --out-root and does not replay archived --wrr-s4-case settings")
     if fixed_point and args.years is not None and args.years <= 0:
@@ -904,11 +909,13 @@ def run_single_scenario(
                     apply_rl=APPLY_RL, apply_bp=APPLY_BP,
                 )
             transition_args = {} if transition is None else {"transition": transition}
+            household_ratios = household_event_loss_ratios(FIN_HH2) if tp_loss_ratio_source == "household" else None
             dec, STATE_NEXT_NO_EH, CHG = run_household_decisions_for_year(
                 year=y, state=STATE if exposure is None else STATE_V.drop(columns="year"),
                 predictor_owner=predictor_owner, predictor_renter=predictor_renter,
                 params_owner=PARAMS_OWNER, params_renter=PARAMS_RENTER, tp_cfg=TP_CFG,
                 ratio_by_tract=ratio_used,
+                ratio_by_household=household_ratios,
                 overlay_policy_names={"owner": "owner_standard", "renter": "renter_contents"},
                 rng=np.random.RandomState(_year_seed), years_step=YEARS_STEP,
                 reset_clock_on_flood=True,

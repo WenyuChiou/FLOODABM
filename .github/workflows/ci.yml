@@ -1,0 +1,61 @@
+name: FLOODABM CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  MPLBACKEND: Agg
+  PYTHONUTF8: "1"
+
+jobs:
+  regressions:
+    name: Model regression tests
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14.0"
+      - name: Install benchmark and test dependencies
+        run: python -m pip install -r requirements-benchmark.txt pytest==9.0.3
+      - name: Run household-point and benchmark regression tests
+        run: >-
+          python -m pytest -q
+          tests/test_fixed_point_actions.py
+          tests/test_fixed_point_archive.py
+          tests/test_fixed_point_compact_plots.py
+          tests/test_fixed_point_exposure.py
+          tests/test_fixed_point_finance.py
+          tests/test_sfha_fi_thresholds.py
+          tests/test_revised_benchmark_integrity.py
+
+  public-replay:
+    name: Public WRR benchmark replay
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.14.0"
+      - name: Install benchmark dependencies
+        run: python -m pip install -r requirements-benchmark.txt
+      # Replay the first paired draw from docs/REPRODUCIBILITY.md using the
+      # public inputs and the candidate engine in this checkout.
+      - name: Validate published input inventory
+        run: python scripts/utilities/validate_sfha_baseline.py
+      - name: Replay draw 01 for both scenarios
+        run: python scripts/utilities/run_mc100_local.py --out-root "$env:RUNNER_TEMP/wrr-public-smoke" --start 1 --end 1
+      - name: Compare 26 annual finance CSVs with the published reference
+        run: python scripts/utilities/verify_wrr_finance.py --mc-root "$env:RUNNER_TEMP/wrr-public-smoke" --start 1 --end 1

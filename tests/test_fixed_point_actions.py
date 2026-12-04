@@ -57,6 +57,18 @@ def test_fixed_actions_realize_capacity_elevation_and_buyout_without_backfill():
     assert changes == {"moved_rl": 1, "backfilled_rl": 0, "removed_bp": 1, "backfilled_bp": 0, "elevated_eh": 1}
 
 
+def test_rl_uses_a_slot_released_by_an_earlier_move():
+    state = _state().loc[lambda frame: frame["group"].eq("renter")]
+    dec = state[["i", "group", "tract_geoid"]].assign(action="RL").iloc[::-1]
+    slots = pd.DataFrame([("u3", "p3"), ("u1", "p1"), ("u2", "p2")], columns=["unit_id", "exposure_point_id"])
+    decisions, result, _ = apply_fixed_point_actions(
+        dec, state, points=_points(), point_depths=pd.Series({"p1": 0.5, "p2": 0.0, "p3": 1.0}),
+        rental_slots=slots, destination_seed=7, year=2030, elevation_ft=5.0, k_best=1,
+    )
+    assert decisions.set_index("i")["destination_unit_id"].to_dict() == {30: "u1", 20: "u2"}
+    assert result.set_index("i")["unit_id"].to_dict() == {20: "u2", 30: "u1"}
+
+
 def test_rl_depth_rules_invalid_origin_and_repeat_eh():
     state = _state().query("i in [20, 30, 10]").copy()
     state.loc[state["i"].eq(20), "exposure_point_id"] = "missing"
@@ -78,6 +90,18 @@ def test_rl_depth_rules_invalid_origin_and_repeat_eh():
 
     assert state_next.set_index("i").at[10, "elev_ft_total"] == 5.0
     assert changes["elevated_eh"] == 0
+
+
+def test_nullable_depth_excludes_an_unavailable_destination():
+    state = _state().query("i == 20")
+    dec = state[["i", "group", "tract_geoid"]].assign(action="RL")
+    slots = pd.DataFrame([("u1", "p1"), ("u2", "p2"), ("u3", "p3")], columns=["unit_id", "exposure_point_id"])
+    depths = pd.Series({"p1": 1.0, "p2": pd.NA, "p3": 0.0}, dtype="Float64")
+    decisions, _, _ = apply_fixed_point_actions(
+        dec, state, points=_points(), point_depths=depths,
+        rental_slots=slots, destination_seed=7, year=2030, elevation_ft=5.0,
+    )
+    assert decisions["destination_unit_id"].tolist() == ["u3"]
 
 
 def test_transition_callback_bypasses_legacy_destination_and_dynamics():

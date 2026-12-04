@@ -125,7 +125,7 @@ from modules.actions.vuln_for_tp import (
     _attach_hh_flood_damage,
     _export_tract_flood_damage,
 )
-from modules.actions.tp import TPConfig, TPGroupParams
+from modules.actions.tp import TPConfig, TPGroupParams, household_event_loss_ratios
 from modules.actions.decision import (
     load_predictors, _init_fi_flags_from_yaml,
 )
@@ -319,16 +319,15 @@ def run_single_scenario(
     scenario_override: str | None = None,
     skip_comparison_plots: bool = False,
 ) -> tuple[Path, "argparse.Namespace"]:
-    """
-    Run a single simulation scenario.
-    
-    Args:
-        argv: Command line arguments
-        scenario_override: Force a specific scenario ('baseline' or 'worst')
-        skip_comparison_plots: If True, skip the compare-flood-or comparison plots
-    
-    Returns:
-        Tuple of (output_dir, args) for use by caller
+    """Run one scenario and return its output paths, arguments, and configuration.
+
+    Each year settles flood losses at the current point and with the current
+    insurance before applying adaptation to the following event. The legacy
+    grid-depth path supports the submitted WRR benchmark.
+
+    argv supplies CLI arguments and scenario_override selects baseline or worst.
+    skip_comparison_plots disables the cross-scenario comparison plots.
+    Return (output_dir, out_root, visualization_dir, args, config).
     """
     
     # =========================================================================
@@ -405,6 +404,11 @@ def run_single_scenario(
     if depths_mode not in {"grid_hist", "fixed_point"}:
         ap.error(f"Unknown hazard.depths_mode: {depths_mode}")
     fixed_point = depths_mode == "fixed_point"
+    tp_loss_ratio_source = (CFG.get("tp_config") or {}).get("loss_ratio_source", "tract")
+    if tp_loss_ratio_source not in ("tract", "household"):
+        ap.error(f"Unknown tp_config.loss_ratio_source: {tp_loss_ratio_source}")
+    if tp_loss_ratio_source == "household" and not fixed_point:
+        ap.error("tp_config.loss_ratio_source: household requires hazard.depths_mode: fixed_point")
     if fixed_point and (not args.out_root or args.wrr_s4_case is not None):
         ap.error("fixed_point requires --out-root and does not replay archived --wrr-s4-case settings")
     if fixed_point and args.years is not None and args.years <= 0:
@@ -828,11 +832,11 @@ def run_single_scenario(
                 modules_root=MODULES_ROOT, FFE_ft=FFE_FT,
                 owner_contents_ratio=OWNER_CONTENTS_RATIO,
             )
-        damage = _export_tract_flood_damage(
-            state_with_damage=STATE_V_WITH_DMG, year=y, out_root=None if compact_fixed else OUTPUT_DIR,
-        )
-        if damage is not None:
-            damage_tables.append(damage)
+        if not compact_fixed:
+            _export_tract_flood_damage(
+                state_with_damage=STATE_V_WITH_DMG, year=y, out_root=OUTPUT_DIR,
+                save_breakdown=save_fixed_detail,
+            )
 
         # Filter by minimum of owner/renter thresholds; actual group-specific filtering in TP update
         _min_thr = min(_THR_OWNER, _THR_RENTER)
@@ -866,7 +870,14 @@ def run_single_scenario(
             ffe_ft=FFE_FT,
             fixed_point=exposure is not None,
             save_tract_csv=False,
+            include_household_usd=save_fixed_detail,
         )
+        household_ratios = (
+            household_event_loss_ratios(FIN_HH2)
+            if not NO_ACTION and tp_loss_ratio_source == "household" else None
+        )
+        finance_households = len(FIN_HH2)
+        del FIN_HH2, STATE_V_WITH_DMG
 
         # Maintain ordering
         STATE = STATE.sort_values(["i"]).reset_index(drop=True)
@@ -877,11 +888,16 @@ def run_single_scenario(
             y, TRACTS, ratio_raw, ratio_used, dmap, _THR_OWNER, _THR_RENTER, DEPTH_THRESHOLD_M
         ))
 
-        if compact_fixed:
+        if not compact_fixed:
+            FIN_TRACT.to_csv(FIN_DIR / f"finance_tract_{y}.csv", index=False, encoding="utf-8-sig")
+        if fixed_point:
             FIN_TRACT.insert(1, "year", y)
             finance_tables.append(FIN_TRACT)
-        else:
-            FIN_TRACT.to_csv(FIN_DIR / f"finance_tract_{y}.csv", index=False, encoding="utf-8-sig")
+            damage = FIN_TRACT[["year", "tract_geoid", "owner_gross_total_usd", "renter_gross_total_usd"]].rename(
+                columns={"owner_gross_total_usd": "owner_usd", "renter_gross_total_usd": "renter_usd"},
+            )
+            damage["both_usd"] = damage["owner_usd"] + damage["renter_usd"]
+            damage_tables.append(damage)
 
         if not NO_ACTION:
             # -------------------------------------------------------------------
@@ -909,6 +925,7 @@ def run_single_scenario(
                 predictor_owner=predictor_owner, predictor_renter=predictor_renter,
                 params_owner=PARAMS_OWNER, params_renter=PARAMS_RENTER, tp_cfg=TP_CFG,
                 ratio_by_tract=ratio_used,
+                ratio_by_household=household_ratios,
                 overlay_policy_names={"owner": "owner_standard", "renter": "renter_contents"},
                 rng=np.random.RandomState(_year_seed), years_step=YEARS_STEP,
                 reset_clock_on_flood=True,
@@ -935,7 +952,7 @@ def run_single_scenario(
 
             print(
                 f"[year {y}] Households: {len(STATE):,} | Flooded tracts: {sum(v>0.0 for v in ratio_used.values()):,} | "
-                f"Decisions: {len(dec):,} | Finance (hh): {len(FIN_HH2):,} | Finance (tract): {len(FIN_TRACT):,}"
+                f"Decisions: {len(dec):,} | Finance (hh): {finance_households:,} | Finance (tract): {len(FIN_TRACT):,}"
             )
             if fixed_point:
                 action_panel_rows.append(fixed_action_panel_row(y, dec, STATE_NEXT_NO_EH, active=STATE))
@@ -945,9 +962,9 @@ def run_single_scenario(
 
             # Per-tract action shares & EH coverage
             shares = action_shares(dec, STATE_NEXT_NO_EH)
-            if compact_fixed:
+            if fixed_point:
                 action_tables.append(shares)
-            else:
+            if not compact_fixed:
                 save_action_shares(shares, y, DEC_DIR)
 
             # TP trajectory (aggregate from household-level to tract-level for output)
@@ -981,7 +998,8 @@ def run_single_scenario(
             dec_prev = handle_no_action_year(
                 STATE, y, DEC_DIR, tp_rows, None,
                 save_detail=save_fixed_detail, include_annual_counts=fixed_point,
-                action_tables=action_tables if compact_fixed else None,
+                action_tables=action_tables if fixed_point else None,
+                save_annual_shares=not compact_fixed,
             )
             if fixed_point:
                 action_panel_rows.append(fixed_action_panel_row(y, None, STATE, active=STATE))
@@ -1009,13 +1027,13 @@ def run_single_scenario(
     # Aggregate results across years and generate visualization plots
     ENABLE_PLOTS_CFG = bool(CFG.get("output", {}).get("enable_plots", not fixed_point))
     render_plots = (args.plots or ENABLE_PLOTS_CFG) and not args.no_plots
-    if compact_fixed:
+    if fixed_point:
         save_tract_year_tables(OUTPUT_DIR, finance_tables, damage_tables, action_tables)
     if (fixed_point and not compact_fixed) or render_plots:
         finalize_and_plot(
             YEARS, OUTPUT_DIR, FIN_DIR, DEC_DIR, VIS_DIR, CFG, OUT_ROOT, args, tp_rows, flood_rows,
             output_mgr, render_plots=render_plots, export_excel=save_fixed_detail, save_tp=not fixed_point,
-            aggregate_yearly=not compact_fixed, fixed_point=fixed_point, diagnostic_only=compact_fixed,
+            aggregate_yearly=not fixed_point, fixed_point=fixed_point, diagnostic_only=compact_fixed,
         )
     elif not compact_fixed:
         print("[info] plotting skipped (enable_plots YAML=", ENABLE_PLOTS_CFG, ", --no-plots=", getattr(args, 'no_plots', False), ")")

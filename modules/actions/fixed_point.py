@@ -62,12 +62,14 @@ def apply_fixed_point_actions(
     apply_bp: bool = True,
     k_best: int = 50,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, int]]:
-    """Apply EH, BP and RL after the current event at fixed exposure points.
+    """Apply elevation, buyout, and relocation after the event at fixed points.
 
-    The returned decision table contains immutable origin audit fields plus the
-    attempted/realized relocation result.  A relocation is possible only from
-    a valid real rental unit into a currently available real rental unit at a
-    distinct exposure point with a permitted current-event depth.
+    The returned audit preserves the origin and the attempted and realized
+    actions. A renter at a valid unit or verified proxy can move to a vacant
+    unit at a distinct point. Wet origins require shallower points, and dry
+    origins require dry points. Rank by depth and ID once, then check live
+    capacity before sampling each move. The new state records the updated
+    location, SFHA flag, and elevation.
     """
     pts = _points_by_id(points)
     required_slots = {"unit_id", "exposure_point_id"}
@@ -183,6 +185,14 @@ def apply_fixed_point_actions(
         if unit_id not in occupied:
             free_by_point.setdefault(point_id, set()).add(unit_id)
 
+    # Point depth and rank stay fixed during the event. Availability changes
+    # after each move, including when a renter releases a previously full point.
+    rental_depths = depths.reindex(slots["exposure_point_id"].drop_duplicates()).dropna()
+    ranked_points = sorted(
+        ((depth, point_id) for point_id, depth in rental_depths.items() if np.isfinite(depth) and depth >= 0),
+        key=lambda entry: (entry[0], _stable_key(entry[1])),
+    )
+
     # Stable household order and household-specific RNG make each choice immune
     # to decision/rental-slot input row ordering.
     rl_indices = out.index[
@@ -229,38 +239,25 @@ def apply_fixed_point_actions(
         if not free_by_point:
             out.at[row_index, "RL_reason"] = "no_available_rental_slot"
             continue
-        available_points = pd.DataFrame(
-            [
-                (point_id, depths.get(point_id, np.nan))
-                for point_id, units in free_by_point.items()
-                if units and point_id != origin_point
-            ],
-            columns=["exposure_point_id", "depth"],
-        )
-        if not available_points.empty:
-            available_points = available_points.loc[
-                np.isfinite(available_points["depth"]) & available_points["depth"].ge(0)
-            ]
-        if float(origin_depth) == 0.0:
-            available_points = available_points.loc[available_points["depth"].eq(0.0)]
-            no_destination_reason = "no_available_dry_point"
-        else:
-            available_points = available_points.loc[available_points["depth"].lt(float(origin_depth))]
-            no_destination_reason = "no_available_shallower_point"
-        if available_points.empty:
-            out.at[row_index, "RL_reason"] = no_destination_reason
+        dry_origin = origin_depth == 0.0
+        point_choices = []
+        for depth, point_id in ranked_points:
+            permitted_depth = depth == 0.0 if dry_origin else depth < origin_depth
+            if not permitted_depth:
+                break
+            if point_id != origin_point and point_id in free_by_point:
+                point_choices.append(point_id)
+                if len(point_choices) == int(k_best):
+                    break
+        if not point_choices:
+            out.at[row_index, "RL_reason"] = (
+                "no_available_dry_point" if dry_origin else "no_available_shallower_point"
+            )
             continue
 
-        # Rank unique points by current-event depth.  Capacity does not give a
-        # point extra lottery weight; a unit is selected only after the point.
-        point_choices = (
-            available_points
-            .assign(_sort=lambda frame: frame["exposure_point_id"].map(_stable_key))
-            .sort_values(["depth", "_sort"], kind="mergesort")
-            .head(int(k_best))
-        )
+        # Each eligible point gets one lottery entry, regardless of its free units.
         choice_rng = _rng_for(destination_seed, year, household_id)
-        chosen_point = point_choices.iloc[int(choice_rng.integers(len(point_choices)))]["exposure_point_id"]
+        chosen_point = point_choices[int(choice_rng.integers(len(point_choices)))]
         unit_choices = sorted(free_by_point[chosen_point], key=_stable_key)
         chosen_unit = unit_choices[int(choice_rng.integers(len(unit_choices)))]
 

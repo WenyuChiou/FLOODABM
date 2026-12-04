@@ -9,6 +9,7 @@ import yaml
 
 import main
 from modules.actions import pipeline
+from modules.actions.tp import household_event_loss_ratios
 from modules.actions.vuln_for_tp import compute_fixed_point_losses
 from modules.finance import run_finance_for_year
 from scripts.utilities.archive_fixed_point_run import create_archive, verify_archive
@@ -64,6 +65,60 @@ def test_fixed_point_defaults_to_aggregate_output(tmp_path, monkeypatch):
     assert sorted(path.name for path in (run / "finance").glob("*.csv")) == ["finance_tract_all_years.csv"]
     assert not (run / "states").exists()
     assert not (run / "visualization").exists()
+
+
+def test_household_tp_uses_each_event_loss_before_insurance(tmp_path, monkeypatch):
+    config = _fixture_config(tmp_path)
+    settings = yaml.safe_load(config.read_text(encoding="utf-8"))
+    settings["tp_config"]["loss_ratio_source"] = "household"
+    settings["flood"].update(ratio_threshold_owner=0.01, ratio_threshold_renter=0.01)
+    config.write_text(yaml.safe_dump(settings), encoding="utf-8")
+    seen = []
+
+    def decisions(state, *args, **kwargs):
+        seen.append(state.set_index("i")[["TP", "t_clock"]])
+        return pd.DataFrame({"action": "DN", "ELEV_FT": 0.0, "POLICY_NAME": ""}, index=state.index)
+
+    finance = main.run_finance_for_year
+
+    def reversed_finance(**kwargs):
+        household, tract = finance(**kwargs)
+        return household.iloc[::-1], tract
+
+    monkeypatch.setattr(main, "run_finance_for_year", reversed_finance)
+    monkeypatch.setattr(pipeline, "sequential_decision_fast", decisions)
+    main.main(["--config", str(config), "--scenario", "baseline", "--no-plots",
+               "--out-root", str(tmp_path / "result"), "--years", "1"])
+    [first] = seen
+    assert first.loc[[1, 2, 3], "t_clock"].eq(0).all()
+    assert first.loc[4, "t_clock"] == 1
+    assert first.loc[3, "TP"] > first.loc[4, "TP"]
+    assert first.loc[1, "TP"] == pytest.approx(first.loc[2, "TP"])
+
+
+def test_household_tp_uses_tenure_specific_assets_and_requires_valid_amounts():
+    finance = pd.DataFrame({"i": [3, 1, 2], "identity": ["renter", "owner", "renter"],
+                            "rcv_kUSD": [200.0, 200.0, 0.0], "contents_kUSD": [50.0, 50.0, 0.0],
+                            "gross_total_kUSD": [25.0, 25.0, 0.0]})
+    assert household_event_loss_ratios(finance).to_dict() == {3: 0.5, 1: 0.1, 2: 0.0}
+    finance.loc[2, "gross_total_kUSD"] = 1.0
+    with pytest.raises(ValueError, match="zero exposed assets"):
+        household_event_loss_ratios(finance)
+
+
+@pytest.mark.parametrize("source, message", [
+    ("unknown", "Unknown tp_config.loss_ratio_source"),
+    ("household", "requires hazard.depths_mode: fixed_point"),
+])
+def test_cli_rejects_incompatible_tp_loss_source_before_creating_outputs(tmp_path, source, message, capsys):
+    config = tmp_path / "invalid.yaml"
+    config.write_text(yaml.safe_dump({"tp_config": {"loss_ratio_source": source}}), encoding="utf-8")
+    out = tmp_path / "result"
+    with pytest.raises(SystemExit) as exit_info:
+        main.main(["--config", str(config), "--out-root", str(out)])
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not out.exists()
 
 
 def test_fixed_point_cli_uses_event_location_and_policy_until_year_end(tmp_path, monkeypatch):
@@ -277,6 +332,10 @@ def test_compact_run_keeps_tract_finance_and_drops_household_files(tmp_path, sce
         "exposure_coverage.csv",
     }
     assert list((full / "finance").glob("finance_households_*.csv"))
+    damage_dir = Path("vulnerability/flood_damage")
+    assert (summary / damage_dir / "flood_damage_tract_owner_2011.csv").is_file()
+    assert not list((summary / damage_dir).glob("*_breakdown_*.csv"))
+    assert (full / damage_dir / "flood_damage_tract_owner_breakdown_2011.csv").is_file()
     for path in (summary / "finance").glob("finance_tract_*.csv"):
         assert path.read_bytes() == (full / "finance" / path.name).read_bytes()
 
@@ -363,6 +422,10 @@ def test_finance_export_preserves_single_tenure_and_empty_schema(tmp_path, group
     )
     pd.testing.assert_frame_equal(detail_hh, compact_hh, check_exact=True)
     pd.testing.assert_frame_equal(detail_tract, compact_tract, check_exact=True)
+    minimal_hh, minimal_tract = run_finance_for_year(**common, save_csv=False, include_household_usd=False)
+    assert not any(column.endswith("_usd") for column in minimal_hh.columns)
+    pd.testing.assert_frame_equal(minimal_hh, detail_hh[list(minimal_hh.columns)], check_exact=True)
+    pd.testing.assert_frame_equal(minimal_tract, detail_tract, check_exact=True)
     # Premiums are emitted even when no premium schedule is supplied.
     assert {"premium_structure_kUSD", "premium_contents_kUSD", "payout_total_kUSD", "oop_total_kUSD"} <= set(compact_hh)
     assert "payout_total_usd" in compact_hh

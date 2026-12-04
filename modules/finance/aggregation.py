@@ -32,23 +32,16 @@ def detect_tract_column(df: pd.DataFrame) -> Optional[str]:
 
 
 def aggregate_by_tract(
-    hh: pd.DataFrame, tract_col: str = "tract_geoid", *, complete_schema: bool = False
+    hh: pd.DataFrame, tract_col: str = "tract_geoid", *, complete_schema: bool = False,
+    fixed_point_finance: bool = False,
 ) -> pd.DataFrame:
-    """
-    Tract-level aggregation (unified kUSD standard).
-    
-    Aggregates:
-    - Overall gross/payout/oop/premium (structure/contents/total)
-    - owner_gross_total_kUSD, renter_gross_total_kUSD
-    - owner_households, renter_households, households
-    - policyholders, claims
-    
-    Args:
-        hh: Household-level DataFrame from apply_financials()
-        tract_col: Name of tract column (auto-detected if not found)
-        
-    Returns:
-        Tract-level aggregated DataFrame
+    """Summarize the household event ledger in one row per tract.
+
+    Input money columns are in kUSD. The output keeps kUSD and USD totals.
+    Policyholders count event policies, and claims count households with a
+    positive paid amount. complete_schema retains the standard columns
+    after the last active household exits. fixed_point_finance adds tenure
+    finance and uncompensated loss in the same reduction.
     """
     if hh is None or (hh.empty and not complete_schema):
         return pd.DataFrame(columns=[tract_col])
@@ -65,6 +58,8 @@ def aggregate_by_tract(
         source_tract = next((column for column in aliases if column in hh.columns), tract_col)
     columns = {source_tract, "identity", "has_FI", "has_claim", *amounts}
     columns.update(f"{column}_kUSD" for column in amounts)
+    if fixed_point_finance:
+        columns.update(("payout_total_kUSD", "oop_total_kUSD", "uncompensated_loss_kUSD"))
     df = hh.loc[:, hh.columns.isin(columns)].copy()
     if source_tract != tract_col:
         df = df.rename(columns={source_tract: tract_col})
@@ -104,24 +99,39 @@ def aggregate_by_tract(
     df["owner_total_row_kUSD"] = df["gross_total_row_kUSD"] * df["_is_owner"]
     df["renter_total_row_kUSD"] = df["gross_total_row_kUSD"] * df["_is_renter"]
 
-    # GroupBy aggregation
-    grp = df.groupby(tract_col, dropna=False).agg(
-        gross_structure_loss_kUSD=("gross_structure_loss_kUSD", "sum"),
-        gross_contents_loss_kUSD=("gross_contents_loss_kUSD", "sum"),
-        payout_structure_kUSD=("payout_structure_kUSD", "sum"),
-        payout_contents_kUSD=("payout_contents_kUSD", "sum"),
-        oop_structure_kUSD=("oop_structure_kUSD", "sum"),
-        oop_contents_kUSD=("oop_contents_kUSD", "sum"),
-        premium_structure_kUSD=("premium_structure_kUSD", "sum"),
-        premium_contents_kUSD=("premium_contents_kUSD", "sum"),
-        gross_total_kUSD=("gross_total_row_kUSD", "sum"),
-        owner_gross_total_kUSD=("owner_total_row_kUSD", "sum"),
-        renter_gross_total_kUSD=("renter_total_row_kUSD", "sum"),
-        owner_households=("_is_owner", "sum"),
-        renter_households=("_is_renter", "sum"),
-        policyholders=("has_FI", "sum"),
-        claims=("has_claim", "sum"),
-    ).reset_index()
+    fields = {f"{column}_kUSD": f"{column}_kUSD" for column in amounts}
+    fields.update({
+        "gross_total_kUSD": "gross_total_row_kUSD",
+        "owner_gross_total_kUSD": "owner_total_row_kUSD",
+        "renter_gross_total_kUSD": "renter_total_row_kUSD",
+        "owner_households": "_is_owner",
+        "renter_households": "_is_renter",
+        "policyholders": "has_FI",
+        "claims": "has_claim",
+    })
+    tenure_fields = {}
+    if fixed_point_finance:
+        for tenure, measures in (
+            ("owner", ("premium_structure", "premium_contents", "payout_total", "oop_total")),
+            ("renter", ("premium_contents", "payout_total", "oop_total")),
+        ):
+            for measure in measures:
+                target = f"{tenure}_{measure}_usd"
+                # Preserve the historical order: scale each household before summing.
+                df[target] = (df[f"{measure}_kUSD"] * 1000.0).where(ident.eq(tenure), 0.0)
+                tenure_fields[target] = target
+        fields.update(tenure_fields)
+        fields["uncompensated_loss_kUSD"] = "uncompensated_loss_kUSD"
+
+    grp = df.groupby(tract_col, dropna=False)[list(fields.values())].sum()
+    grp.columns = list(fields)
+    grp = grp.reset_index()
+    if fixed_point_finance:
+        tenure = grp[list(tenure_fields)]
+        # Tracts with neither tenure historically had no tenure finance record.
+        tenure = tenure.where((grp["owner_households"] + grp["renter_households"]).gt(0))
+        uncompensated = grp.pop("uncompensated_loss_kUSD")
+        grp = grp.drop(columns=list(tenure_fields))
 
     # Derive totals
     grp["payout_total_kUSD"] = grp["payout_structure_kUSD"] + grp["payout_contents_kUSD"]
@@ -138,5 +148,12 @@ def aggregate_by_tract(
     for c in ("owner_households", "renter_households", "households", "policyholders", "claims"):
         if c in grp.columns:
             grp[c] = pd.to_numeric(grp[c], errors="coerce").fillna(0).astype(int)
+
+    if fixed_point_finance:
+        grp = pd.concat([grp, tenure], axis=1)
+        grp["owner_premium_total_usd"] = grp["owner_premium_structure_usd"] + grp["owner_premium_contents_usd"]
+        grp["renter_premium_total_usd"] = grp["renter_premium_contents_usd"]
+        grp["uncompensated_loss_kUSD"] = uncompensated
+        grp["uncompensated_loss_usd"] = uncompensated * 1000.0
 
     return grp

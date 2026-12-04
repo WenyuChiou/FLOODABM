@@ -456,6 +456,28 @@ update_tract_tp_mg_nmg = update_tract_tp_owner_renter
 # Household-Level TP Update
 # =============================================================================
 
+def household_event_loss_ratios(finance: pd.DataFrame) -> pd.Series:
+    """Return the event's gross loss divided by exposed assets, indexed by i.
+
+    Owner exposure is building replacement value plus contents. Renter
+    exposure is contents only. Both are in kUSD, so the result is unitless.
+    The numerator precedes insurance. Zero exposure with zero loss yields
+    zero, and the ratio used for TP is bounded to [0, 1].
+    """
+    event = finance.set_index("i", verify_integrity=True)
+    if event.index.hasnans or not event["identity"].isin(["owner", "renter"]).all():
+        raise ValueError("Household TP requires a household ID and recognized tenure")
+    exposed = event["rcv_kUSD"].where(event["identity"].eq("owner"), 0.0) + event["contents_kUSD"]
+    gross = event["gross_total_kUSD"]
+    values = np.column_stack([exposed.to_numpy(dtype=float, na_value=np.nan),
+                              gross.to_numpy(dtype=float, na_value=np.nan)])
+    if not np.isfinite(values).all() or (values < 0).any():
+        raise ValueError("Household TP requires finite nonnegative exposed assets and gross losses")
+    if (exposed.eq(0) & gross.gt(1e-9)).any():
+        raise ValueError("Household TP cannot assign positive gross losses to zero exposed assets")
+    return gross.div(exposed.where(exposed.gt(0))).fillna(0.0).clip(0.0, 1.0)
+
+
 def update_household_tp(
     state: pd.DataFrame,
     params_owner: TPGroupParams,
@@ -463,23 +485,25 @@ def update_household_tp(
     cfg: TPConfig,
     ratio_by_tract: dict[str, float],
     *,
+    ratio_by_household: pd.Series | None = None,
     shock_if_ratio_gt0: bool = True,
     years_step: float = 1.0,
     reset_clock_on_flood: bool = False,
     flood_ratio_threshold: float = 0.0,
 ) -> pd.DataFrame:
-    """Update TP at the household level (not tract level).
+    """Update threat perception and the flood clock for each household.
 
-    Each household has its own TP, PA, SC, t_clock values.
-    Decay and shock use the same math as the tract-level version,
-    but are applied to per-household arrays vectorized by group.
+    Align event ratios to active IDs before applying tenure-specific shocks,
+    thresholds, and decay. In the legacy path, each household receives the
+    ratio of its tract. Both paths retain the household behavioral inputs.
 
     Args:
         state: Household DataFrame with columns TP, PA_init, SC_init, t_clock, group, tract_geoid
         params_owner: Decay parameters for owner group
         params_renter: Decay parameters for renter group
         cfg: TPConfig with shock scales, thresholds, timing, etc.
-        ratio_by_tract: Flood damage ratio per tract
+        ratio_by_tract: Flood damage ratio per tract, used when household ratios are omitted
+        ratio_by_household: Event loss ratios indexed by active household ID
         shock_if_ratio_gt0: Whether to apply shock when ratio > 0
         years_step: Time step (years)
         reset_clock_on_flood: Reset t_clock on flood event
@@ -500,9 +524,17 @@ def update_household_tp(
     clip_lo = float(getattr(cfg, "clip_lo", 0.0))
     clip_hi = float(getattr(cfg, "clip_hi", 1.0))
 
-    # --- Lookup per-household flood ratio from tract ---
-    tracts = df["tract_geoid"].astype(str).to_numpy()
-    ratio_arr = np.array([float(ratio_by_tract.get(t, 0.0)) for t in tracts])
+    if ratio_by_household is None:
+        tracts = df["tract_geoid"].astype(str).to_numpy()
+        ratio_arr = np.array([float(ratio_by_tract.get(t, 0.0)) for t in tracts])
+    else:
+        ids = pd.Index(df["i"])
+        if (ids.hasnans or not ids.is_unique or not ratio_by_household.index.is_unique
+                or len(ids) != len(ratio_by_household)):
+            raise ValueError("Household TP ratios must match the active household IDs one-to-one")
+        ratio_arr = ratio_by_household.reindex(ids).to_numpy(dtype=float, na_value=np.nan)
+        if not ((ratio_arr >= 0.0) & (ratio_arr <= 1.0)).all():
+            raise ValueError("Household TP requires one loss ratio in [0, 1] for each active household")
 
     is_owner = df["group"].astype(str).str.lower().eq("owner").to_numpy()
     is_renter = ~is_owner
@@ -512,7 +544,7 @@ def update_household_tp(
     sc = df["SC_init"].to_numpy(dtype=float)
     t_clock = df["t_clock"].to_numpy(dtype=float).copy()
 
-    # --- Flood masks (per-household, based on their tract's ratio) ---
+    # --- Flood masks based on the selected loss ratio ---
     if shock_if_ratio_gt0:
         flood_own = is_owner & (ratio_arr >= thr_owner)
         flood_ren = is_renter & (ratio_arr >= thr_renter)

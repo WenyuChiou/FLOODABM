@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from typing import Callable, Dict, Tuple, List
+from warnings import warn
 
 
 from .decision import predict_by_group, sequential_decision_fast
@@ -85,12 +86,13 @@ def run_household_decisions_for_year(
     idxer=None,
     w_vec: np.ndarray | None = None,
     transition: Callable[[pd.DataFrame, pd.DataFrame], tuple[pd.DataFrame, pd.DataFrame, dict]] | None = None,
+    ratio_by_household: pd.Series | None = None,
 ):
-    """
-    Return (decisions_df, state_next, changes) using household-level psychology.
+    """Update TP, evaluate behavior, and return decisions, next state, and counts.
 
-    Psychology is now stored per-household in STATE columns (TP, CP_init, SP_init, etc.).
-    No tract-level TRACT_PSY, no w_vec mixing.
+    The incoming state and loss ratios refer to the current event. The
+    fixed-point caller supplies a transition that applies actions to the
+    next state. Tract-based callers use the legacy action dynamics.
     """
     # 0) Update household-level TP (decay + shock)
     state = update_household_tp(
@@ -99,6 +101,7 @@ def run_household_decisions_for_year(
         params_renter=params_renter,
         cfg=tp_cfg,
         ratio_by_tract=ratio_by_tract,
+        ratio_by_household=ratio_by_household,
         shock_if_ratio_gt0=True,
         years_step=years_step,
         reset_clock_on_flood=reset_clock_on_flood,
@@ -185,7 +188,9 @@ def run_loop_mgmix_fast(
     tract_psy: pd.DataFrame | None = None,
     owner_share_by_tract: Dict[str, float] | None = None,
 ) -> Dict[int, pd.DataFrame]:
-    """Multi-year loop using household-level psychology."""
+    """Compatibility wrapper for historical multi-year analyses."""
+    warn("run_loop_mgmix_fast is deprecated. Run main.py for complete simulations.",
+         DeprecationWarning, stacklevel=2)
     rng = np.random.RandomState(seed)
     decisions_by_year: Dict[int, pd.DataFrame] = {}
 

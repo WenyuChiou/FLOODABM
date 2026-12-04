@@ -127,7 +127,12 @@ def save_tract_year_tables(
     damage_tables: list[pd.DataFrame],
     action_tables: list[pd.DataFrame],
 ) -> None:
-    """Write fixed-point aggregates once under the standard cross-year paths."""
+    """Write the collected fixed-point finance, damage, and action summaries.
+
+    Use the frames collected during the run to avoid reopening annual CSVs.
+    All fixed-point modes use the same cross-year paths. A series of empty
+    annual frames retains its column schema.
+    """
     outputs = {
         FINANCE: finance_tables,
         DAMAGE: damage_tables,

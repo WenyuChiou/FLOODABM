@@ -197,8 +197,14 @@ def handle_no_action_year(
     STATE: pd.DataFrame, year: int, DEC_DIR: Path, tp_rows: list[dict], TRACT_PSY: pd.DataFrame | None,
     *, save_detail: bool = True, include_annual_counts: bool = False,
     action_tables: list[pd.DataFrame] | None = None,
+    save_annual_shares: bool | None = None,
 ) -> pd.DataFrame:
-    """Create placeholder decisions/splits for NO_ACTION mode and return dec_prev."""
+    """Record a no-adaptation year and carry event policies into the next year.
+
+    Fixed-point counts retain the active household denominators. Collect
+    tract action shares for the cross-year table when requested and write
+    the annual compatibility CSV according to save_annual_shares.
+    """
     dec = pd.DataFrame({
         "i": STATE["i"].astype(int),
         "tract_geoid": STATE["tract_geoid"].astype(str),
@@ -212,10 +218,11 @@ def handle_no_action_year(
     if include_annual_counts:
         # A no-action year still has an active population and actual denominators.
         shares = action_shares(dec.assign(year=year, action="DN"), STATE)
-        if action_tables is None:
-            save_action_shares(shares, year, DEC_DIR)
-        else:
+        if action_tables is not None:
             action_tables.append(shares)
+        write_year = action_tables is None if save_annual_shares is None else save_annual_shares
+        if write_year:
+            save_action_shares(shares, year, DEC_DIR)
         return dec[["i", "has_FI"]].sort_values("i").reset_index(drop=True)
 
     split_tbl = pd.DataFrame({"tract_geoid": sorted(set(STATE["tract_geoid"].astype(str)))})

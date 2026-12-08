@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Trust in Policymaker (TP) Plotting Module
+Threat Perception (TP) Plotting Module
 ==========================================
 
 Visualization functions for TP trajectory analysis.
@@ -167,7 +167,7 @@ def _plot_combined_tp(tp_traj: pd.DataFrame, out_path: Path) -> None:
         ax.plot(years, yearly["median"], color=color, linewidth=2, marker="o")
         
         ax.set_xlabel("Year")
-        ax.set_ylabel("Trust in Policymaker")
+        ax.set_ylabel("Threat Perception")
         ax.set_title(f"{group_name}")
         ax.set_ylim(0, 1)
         ax.grid(True, alpha=0.3)

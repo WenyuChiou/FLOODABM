@@ -1414,12 +1414,10 @@ def plot_fin_cost_owner_renter(
 ) -> None:
     """
     (a) Homeowner / (b) Renter
-    左軸：堆疊柱 Premium + OOP（每戶平均 USD）with 95% CI error bars
+    左軸：堆疊柱 Premium + OOP（每戶平均 USD）
     右軸：OOP rate 折線（同群體：ΣOOP / Σflood damage）
           Homeowner 0–25%，Renter 0–10%
     """
-    from scipy import stats
-    
     hh = _finance_metric_rows(
         fin_dir, drop_years, {"premium": _premium_total_usd, "oop": _oop_total_usd},
     )
@@ -1446,53 +1444,12 @@ def plot_fin_cost_owner_renter(
         oop  = np.array([float(s["oop_usd"].get(y, 0.0))     for y in years])
         return prem, oop
     
-    def _series_ci(iden: str, n_bootstrap: int = 1000):
-        """Calculate 95% CI using bootstrap resampling."""
-        ci_list = []
-        sub = hh[hh["identity"].eq(iden)]
-        for y in years:
-            year_data = sub[sub["year"] == y].copy()
-            if len(year_data) > 0:
-                tract_sums = year_data.groupby("tract")[["premium_usd", "oop_usd"]].sum()
-                tract_sums["total"] = tract_sums["premium_usd"] + tract_sums["oop_usd"]
-                values = tract_sums["total"].values
-                
-                # Exclude outliers using IQR
-                if len(values) > 4:
-                    q1, q3 = np.percentile(values, [25, 75])
-                    iqr = q3 - q1
-                    mask = (values >= q1 - 1.5 * iqr) & (values <= q3 + 1.5 * iqr)
-                    values = values[mask]
-                
-                if len(values) > 1:
-                    # Bootstrap resampling
-                    np.random.seed(42)  # Reproducibility
-                    boot_means = []
-                    for _ in range(n_bootstrap):
-                        sample = np.random.choice(values, size=len(values), replace=True)
-                        boot_means.append(np.mean(sample))
-                    boot_means = np.array(boot_means)
-                    ci_low = np.percentile(boot_means, 2.5)
-                    ci_high = np.percentile(boot_means, 97.5)
-                    mean_val = np.mean(values)
-                    ci = (ci_high - ci_low) / 2
-                    # Normalize by average household count per tract
-                    avg_hh_per_tract = year_data["n_households"].sum() / len(tract_sums) if len(tract_sums) > 0 else 1
-                    ci_list.append(ci / max(avg_hh_per_tract, 1))
-                else:
-                    ci_list.append(0)
-            else:
-                ci_list.append(0)
-        return np.array(ci_list)
-
     def _series_tot_oop(iden: str):
         s = tot[tot["identity"].eq(iden)].set_index("year")
         return np.array([float(s["oop_usd"].get(y, 0.0)) for y in years])
 
     prem_O, oop_O = _series_mean("owner")
     prem_R, oop_R = _series_mean("renter")
-    ci_O = _series_ci("owner")
-    ci_R = _series_ci("renter")
     oop_tot_O = _series_tot_oop("owner")
     oop_tot_R = _series_tot_oop("renter")
 
@@ -1603,11 +1560,9 @@ def plot_payout_owner_renter(
 ) -> None:
     """
     (a) Homeowner / (b) Renter
-    柱：每戶平均 payout（USD）with 95% CI error bars
+    柱：每戶平均 payout（USD）
     若 show_rate=True：右軸折線＝總 payout / 總 flood damage（同身份）。
     """
-    from scipy import stats
-    
     hh = _finance_metric_rows(fin_dir, drop_years, {"payout": _payout_total_usd})
     if hh.empty:
         return
@@ -1630,46 +1585,8 @@ def plot_payout_owner_renter(
         s = grp[grp["identity"].eq(iden)].set_index("year")
         return np.array([float(s["payout_usd"].get(y,0.0)) for y in years])
     
-    def _ci_series(iden: str, n_bootstrap: int = 1000) -> np.ndarray:
-        """Calculate 95% CI for payout using bootstrap resampling."""
-        ci_list = []
-        sub = hh[hh["identity"].eq(iden)]
-        for y in years:
-            year_data = sub[sub["year"] == y].copy()
-            if len(year_data) > 0:
-                tract_sums = year_data.groupby("tract")[["payout_usd"]].sum()
-                values = tract_sums["payout_usd"].values
-                
-                # Exclude outliers using IQR
-                if len(values) > 4:
-                    q1, q3 = np.percentile(values, [25, 75])
-                    iqr = q3 - q1
-                    mask = (values >= q1 - 1.5 * iqr) & (values <= q3 + 1.5 * iqr)
-                    values = values[mask]
-                
-                if len(values) > 1:
-                    # Bootstrap resampling
-                    np.random.seed(42)  # Reproducibility
-                    boot_means = []
-                    for _ in range(n_bootstrap):
-                        sample = np.random.choice(values, size=len(values), replace=True)
-                        boot_means.append(np.mean(sample))
-                    boot_means = np.array(boot_means)
-                    ci_low = np.percentile(boot_means, 2.5)
-                    ci_high = np.percentile(boot_means, 97.5)
-                    ci = (ci_high - ci_low) / 2
-                    # Normalize by average household count per tract
-                    avg_hh_per_tract = year_data["n_households"].sum() / len(tract_sums) if len(tract_sums) > 0 else 1
-                    ci_list.append(ci / max(avg_hh_per_tract, 1))
-                else:
-                    ci_list.append(0)
-            else:
-                ci_list.append(0)
-        return np.array(ci_list)
-
     avg_O, avg_R = _avg_series("owner"), _avg_series("renter")
     sum_O, sum_R = _sum_series("owner"), _sum_series("renter")
-    ci_O, ci_R = _ci_series("owner"), _ci_series("renter")
 
     # 讀取 flood damage（tract 級 → 年度總額）
     own_dmg, ren_dmg = None, None
@@ -3444,7 +3361,7 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
     Gracefully handles missing data by falling back to tract-level data when
     household-level data is not available (e.g., in summary/minimal output modes).
     """
-    # ======== TP (Trust in Policymaker) plots ========
+    # ======== TP (Threat Perception) plots ========
     plot_tp_outputs(tp_traj, fig_root, severe_years=severe_years)
     
     # ======== Check data availability ========
@@ -3547,14 +3464,6 @@ def plot_all_outputs(tp_traj: pd.DataFrame,
         plot_flood_damage_per_household(fig_root, fin_dir, severe_years=severe_years, run_dir=run_dir)
     except Exception as e:
         print(f"[warn] plot_flood_damage_per_household failed: {e}")
-    
-    # ======== Tract-level Analysis Plots (3 dimensions) ========
-    try:
-        # from utils.plots_tract_analysis import plot_tract_analysis
-        output_dir = fin_dir.parent  # Go up from finance/ to output root
-        # plot_tract_analysis(output_dir, fig_root)
-    except Exception as e:
-        print(f"[warn] plot_tract_analysis failed: {e}")
     
     print("[OK] plot_all_outputs completed")
 

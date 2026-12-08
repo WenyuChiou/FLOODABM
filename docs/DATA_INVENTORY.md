@@ -1,6 +1,10 @@
 # WRR data inventory
 
-The revised benchmark uses one published household inventory and one set of
+The revised household-point study uses two separately supplied CSVs for the
+initial households and rental destinations. Its [input inventory and hashes](FIXED_POINT_SIMULATION.md#replay-the-wrr-household-point-experiment)
+identify the exact files for the three study draws and no-adaptation control.
+
+The published tract-depth benchmark uses one bundled household inventory and one set of
 full Bayesian posteriors. The [reproduction guide](REPRODUCIBILITY.md) explains
 how to rerun the benchmark and check its numerical outputs.
 
@@ -13,7 +17,9 @@ file is recorded in the manifest for provenance only.
 | File | Consumer or purpose |
 | --- | --- |
 | `config/households_for_abm_sfha.csv` | The simulation reads the synthetic household attributes, SFHA status, and initial flood-insurance status from this file. |
-| `config/abm_params.yaml` | Current model parameters and input paths. |
+| `config/abm_params.yaml` | Tract-depth benchmark parameters and input paths. |
+| `config/wrr_household_tp_35_45.yaml` | Household-point parameters and the names of the two external study inputs. |
+| `data/figures/household_point/nfip_annual.csv` | Annual modeled and observed totals for 2011–2023 in the primary 12 and sensitivity 9 tracts. The revised response Figure 5 uses the 12-tract rows. |
 | `config/overall_md_mean_by_tract_2011_2023.json` | Tract-year flood depths used for threat perception and flood-prone classification. |
 | `config/depth_distribution_by_tract_year.csv` | Distributions used to sample household flood depths. These and the tract-year means serve different functions. |
 | `config/sfha_area_share_by_tract.csv` | Source tract-area fractions for initialization. |
@@ -42,6 +48,19 @@ file is recorded in the manifest for provenance only.
 | `calibration/phase3_tp_decay/outputs/tp_decay_params_for_abm.json` | Reference result retained as TP calibration provenance. The revised simulation reads its active settings from `config/abm_params.yaml`. |
 
 ## Superseded data and tools removed from the checkout
+
+The [v1.2.0 source archive](https://github.com/WenyuChiou/FLOODABM/tree/v1.2.0/utils)
+retains `cleanup_sa_outputs.py`, `sa_visualization.py`, `plots_tract_analysis.py`
+and `plots_finance_errorbar.py`. The cleanup command targeted legacy year-by-year
+detail, the sensitivity plotter read MG/NMG experiment directories, and the
+paired tract plotting modules had a disabled call in the active plot driver.
+The same archive retains the nine files in `utils/sa_dr/`. Its experiment
+runner passed the retired `--thr-mg` and `--thr-nmg` flags. The published
+threshold experiments use `scripts/utilities/run_wrr_threshold_sensitivity.py`.
+Historical plotting scripts that import `utils.plots_modular.style` still
+have that module available.
+For the household study, select the output mode at simulation time and use
+[the fixed-point plot and archive commands](FIXED_POINT_SIMULATION.md#output-plots-and-archives).
 
 | File | Reason |
 | --- | --- |

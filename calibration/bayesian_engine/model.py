@@ -52,13 +52,13 @@ class BayesianBetaRegressionModel:
         # beta_0: intercept
         beta_0 = numpyro.sample("beta_0", dist.Normal(CFG.PRIOR_BETA_0_MEAN, CFG.PRIOR_BETA_0_SIGMA))
         
-        # beta_tp: Trust in Policymaker - STRONG positive prior for sensitivity
+        # beta_tp: Threat Perception - STRONG positive prior for sensitivity
         beta_tp = numpyro.sample("beta_tp", dist.Normal(CFG.PRIOR_BETA_TP_MEAN, CFG.PRIOR_BETA_TP_SIGMA))
         
-        # beta_cp: Community Priority
+        # beta_cp: Coping perception
         beta_cp = numpyro.sample("beta_cp", dist.Normal(CFG.PRIOR_BETA_CP_MEAN, CFG.PRIOR_BETA_CP_SIGMA))
         
-        # beta_sp: Self Priority
+        # beta_sp: Stakeholder perception
         beta_sp = numpyro.sample("beta_sp", dist.Normal(CFG.PRIOR_BETA_SP_MEAN, CFG.PRIOR_BETA_SP_SIGMA))
 
         linear_predictor = beta_0 + beta_tp * tp_mean + beta_cp * cp_mean + beta_sp * sp_mean

@@ -1,4 +1,4 @@
-# Reproducing the revised WRR simulation
+# Reproducing the submitted WRR tract-depth benchmark (v1.1.0)
 
 These steps reproduce the simulation that used tract-area SFHA shares, not the earlier NSI-by-tenure run. The shipped inputs are synthetic household inventories, processed tract flood depths and area shares, fitted Bayesian models, and the fixed configuration. The inputs describe 52,141 households in 27 tracts; 6,485 start in the SFHA and 2,861 start with flood insurance. No survey workbook is needed.
 

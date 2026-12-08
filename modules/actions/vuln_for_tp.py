@@ -3,7 +3,7 @@
 Vulnerability Integration for TP Updates
 =========================================
 
-This module bridges vulnerability calculations with TP (Trust in Policymaker) updates.
+This module bridges vulnerability calculations with TP (Threat Perception) updates.
 It provides functions to:
 
 1. Load and process flood depth data by year

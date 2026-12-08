@@ -1,6 +1,7 @@
 """Check new plots are written directly as PNGs by public commands."""
 
 import os
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,6 +12,24 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_primary_household_figure5_matches_second_round_word_image(tmp_path):
+    import matplotlib as mpl
+    from scripts.utilities.render_wrr_household_figure5 import ANNUAL, render
+
+    png = tmp_path / "Figure_05.png"
+    with mpl.rc_context({"axes.facecolor": "yellow", "font.weight": "bold"}):
+        render(ANNUAL, png)
+        assert mpl.rcParams["axes.facecolor"] == "yellow"
+    with Image.open(png) as image:
+        assert image.size == (3600, 1590)
+        # The paper uses the Windows Times New Roman rendering environment.
+        font_dir = Path(os.environ.get("WINDIR", "")) / "Fonts"
+        if all((font_dir / name).is_file() for name in ("times.ttf", "timesbd.ttf")):
+            assert hashlib.sha256(image.convert("RGBA").tobytes()).hexdigest() == (
+                "7dedd7891b7bf703bafbfbf9b3b94a3236a5541cda8bfe3595f4b58cd6dec41b"
+            )
 
 
 def test_posterior_query_produces_one_png_from_bundled_models(tmp_path):

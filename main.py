@@ -550,7 +550,7 @@ def run_single_scenario(
     # =========================================================================
     # SECTION 4: CORE PARAMETER EXTRACTION
     # =========================================================================
-    # Trust in Policymaker (TP) configuration
+    # Threat Perception (TP) configuration
     TP_CFG_JSON = CFG.get("tp_config", {}) or {}
     FLOOD_JSON = CFG.get("flood", {}) or {}
     SEED, DECISION_SEED = _resolve_simulation_seeds(
@@ -769,7 +769,7 @@ def run_single_scenario(
     STATE["TP"] = STATE["TP_init"].astype(float)
     STATE["t_clock"] = 0.0
 
-    MODEL_PATH = registry.get_path(args.model_dir)  # models/baseline/ or models/optimized/
+    MODEL_PATH = registry.get_path(args.model_dir)
     if MODEL_PATH is None:
         MODEL_PATH = ROOT / "models" / args.model_dir  # fallback
     predictor_owner, predictor_renter = load_predictors(MODEL_PATH)

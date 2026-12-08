@@ -11,11 +11,10 @@ UPDATE (beautified + 10× finer bins + overflow bins):
 """
 
 from __future__ import annotations
+import gc
 import json
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Sequence, Tuple, List
-import numpy as np
-import pandas as pd
 import numpy as np
 import pandas as pd
 
@@ -40,7 +39,11 @@ FIGSIZE_PAPER = (15, 12)
 FIGSIZE_POSTER = (16, 10)
 
 def _set_style():
+    """Prepare the next paper figure and reclaim closed high-resolution canvases."""
     import matplotlib.pyplot as plt
+    # Closing a figure unregisters it, but the figure and its Agg canvas form a cycle.
+    # Collect before allocating another 600 dpi canvas in a batch.
+    gc.collect()
     plt.rcParams.update({
         "figure.dpi": 600,          # High resolution for publications
         "savefig.dpi": 600,

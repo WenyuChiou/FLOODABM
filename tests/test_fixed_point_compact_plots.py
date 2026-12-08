@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import gc
 from pathlib import Path
+import weakref
 
 import matplotlib
 import numpy as np
@@ -10,6 +12,25 @@ import pytest
 matplotlib.use("Agg", force=True)
 
 from utils import plots
+
+
+def test_next_plot_releases_the_closed_canvas():
+    from matplotlib import pyplot as plt
+
+    automatic_collection = gc.isenabled()
+    gc.disable()
+    try:
+        with matplotlib.rc_context():
+            figure = plt.figure(figsize=(1, 1), dpi=20)
+            canvas = weakref.ref(figure.canvas)
+            figure.canvas.draw()
+            plt.close(figure)
+            del figure
+            plots._set_style()
+            assert canvas() is None
+    finally:
+        if automatic_collection:
+            gc.enable()
 
 
 COLUMNS = [

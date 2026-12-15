@@ -1,4 +1,4 @@
-# FLOODABM
+# FLOODABM v2.0.0
 
 FLOODABM simulates household flood losses and adaptation in the Passaic River Basin, New Jersey.
 This checkout runs the 2011–2023 residential-point study. The reporting window is 2012–2023.
@@ -36,5 +36,6 @@ writes annual finance, action and paired relocation tables, and reconstructs the
 and the payout comparison. The map requires local point-level buyer exports. Omit both figure flags
 for a full numerical replay without buyer locations.
 
-[Earlier versions](https://github.com/WenyuChiou/FLOODABM/releases) remain available as versioned
-research references. Match the version to the experiment before comparing results.
+Version 2 replaces the earlier command-line interface. Use the
+[v1.3.0 checkout](https://github.com/WenyuChiou/FLOODABM/tree/v1.3.0) for the previous
+commands and benchmarks. Match the version to the experiment before comparing results.

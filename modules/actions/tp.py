@@ -59,7 +59,7 @@ BETA_PARAMS_RENTER_DEFAULT = {
 # =============================================================================
 
 class TPConfig:
-    """Global Trust in Policymaker configuration.
+    """Global Threat Perception configuration.
     
     Controls how flood shocks affect TP and value clipping.
     
@@ -98,7 +98,7 @@ class TPGroupParams:
         k: Rate of transition from τ0 to τ_inf
     
     Attributes:
-        alpha: Weight for Policy Awareness (PA) in decay rate
+        alpha: Weight for place attachment (PA) in the decay rate
         beta: Weight for Social Capital (SC) in decay rate
         tau0: Initial characteristic time (years)
         tau_inf: Asymptotic characteristic time (years)
@@ -159,11 +159,11 @@ def _decay_step(
     
     Decay formula: TP' = TP * exp(-ln(2) * w * Eff)
     Where: w = α*(1-PA) + β*SC
-    Note: Higher PA (Policy Awareness) → SLOWER decay (more trust in government response)
+    With a positive alpha, higher place attachment reduces the decay weight.
     
     Args:
         TP: Current TP values
-        PA: Policy Awareness values
+        PA: Place attachment values
         SC: Social Capital values
         t0: Start time
         t1: End time

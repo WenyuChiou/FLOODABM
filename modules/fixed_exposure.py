@@ -478,10 +478,13 @@ def _rental_slots(
             raise ValueError("explicit rental slots must reference exposure points with a mapped building")
         if not explicit["exposure_point_id"].map(points["group"]).eq("renter").all():
             raise ValueError("explicit rental slots must reference renter points")
-        complete = explicit["exposure_point_id"].map(
-            lambda point: all(pd.notna(depths[year].get(point)) for year in years)
-        )
-        if not complete.all():
+        # Units at the same point share a depth record for every source year.
+        complete_points = points.index
+        for year in years:
+            complete_points = complete_points.intersection(
+                depths[year].dropna().index, sort=False,
+            )
+        if not explicit["exposure_point_id"].isin(complete_points).all():
             raise ValueError("explicit rental slots require all requested source years")
         frames.append(explicit)
     slots = pd.concat(frames, ignore_index=True)

@@ -65,6 +65,9 @@ Thumbs.db
 !data/figures/FigureS4_action_threshold_intervals.csv
 !data/figures/FigureS5_gul_ratio_threshold.csv
 !data/figures/FigureS6_flood_event_sequence.csv
+!data/figures/household_point/
+data/figures/household_point/*
+!data/figures/household_point/nfip_annual.csv
 *.parquet
 *.pkl
 *.h5

@@ -1,5 +1,9 @@
 # Fixed-point household simulation
 
+For the 50-draw study with building-specific NSI foundation heights and
+matched relocation controls, use [the NSI entry point](WRR_NSI.md).
+The two-input replay below retains the original uniform floor assumption.
+
 The fixed-point run joins each active household's location to the source-year flood depth. The released WRR benchmark still uses the shipped grid-depth configuration and can be reproduced with [the existing commands](REPRODUCIBILITY.md).
 
 ## Run a fixed-point scenario
@@ -127,6 +131,31 @@ readers that require an annual tract-finance file.
 | [household_event_loss_ratios and update_household_tp](../modules/actions/tp.py) | Build event loss ratios, align them by household ID, and apply shocks, decay, and flood clocks. |
 | [run_household_decisions_for_year](../modules/actions/pipeline.py) and [apply_fixed_point_actions](../modules/actions/fixed_point.py) | Apply decisions to the next state and allocate rental units against live vacancy. |
 | [handle_no_action_year](../utils/main_helpers.py) and [save_tract_year_tables](../utils/finalize.py) | Carry policies through the control scenario and write summaries for plots and analysis. |
+
+### Redraw the revised Figure 5
+
+The primary 12-tract figure in the second-round response shows annual payouts,
+paid claims and policies in force. The plotted series are available as a small
+aggregate table. With the benchmark requirements installed, run
+`python -m scripts.utilities.render_wrr_household_figure5 --output Figure_05.png`.
+To redraw directly from a fresh four-case reviewer replay, add
+`--annual path/to/manuscript_figure5/nfip_annual.csv`. Use a new PNG path.
+To generate this table, unpack the study's separately supplied
+`FLOODABM_second_round_reviewer_20261208.zip`, install its
+`requirements-reviewer.txt`, and run the following from the kit directory.
+
+```sh
+python replay_reviewer.py --source /path/to/FLOODABM --households /study/agent_initial_state_fixed_locations_with_fi_52141.csv --rentals /study/assumed_shared_rental_slots.csv --output /study/new-replay --jobs 1
+```
+
+The runner pools the three adaptation draws, joins the observed tract-year
+series, and writes `new-replay/manuscript_figure5/nfip_annual.csv`.
+The earlier reviewer kit prints scores on its primary diagnostic. The current
+response places the statistics in the accompanying analysis.
+
+On Windows with the pinned dependencies and Times New Roman, the current Word
+image is 3600 × 1590 pixels with PNG SHA-256
+`c06f06af4d8e01b894360edd6e0aa64b47f30aff6d90cf85a34465ddad3031ac`.
 
 ## Within an annual step
 

@@ -40,7 +40,7 @@ survey and preprocessing script are not distributed in the active workflow.
 3. Computes 5 psychological variables:
    - TP (Threat Perception) = mean(Q19_1:Q19_11) / 5
    - CP (Coping Perception) = mean(Q21_1,Q21_2,Q22_1,Q22_2,Q22_4,Q22_5,Q22_7,Q22_8) / 5
-   - SP (Social Perception) = mean(Q22_3,Q22_6,Q22_9) / 5
+   - SP (Stakeholder Perception) = mean(Q22_3,Q22_6,Q22_9) / 5
    - SC (Social Capital) = mean(Q18_1:Q18_6) / 5
    - PA (Place Attachment) = mean(Q18_7:Q18_15) / 5
 4. Extracts action columns: FI=Q24, EH=Q26 (owner only), BP=Q28 (owner only), RL=Q30 (renter only)

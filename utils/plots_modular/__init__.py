@@ -5,7 +5,7 @@ FLOODABM Plotting Package
 
 Modular visualization utilities organized by domain:
 - style: Shared styling, colors, and formatting
-- tp: Trust in Policymaker trajectory plots
+- tp: Threat Perception trajectory plots
 - finance: Premium, payout, and loss visualizations
 - flood: Flood damage and vulnerability plots
 - comparison: Scenario comparison charts
@@ -38,7 +38,7 @@ def plot_all_outputs(
     This is the main plotting entry point that creates all figures.
     
     Args:
-        tp_traj: Trust trajectory DataFrame with year, tract_geoid, TP_owner, TP_renter
+        tp_traj: Threat perception trajectory DataFrame with year, tract_geoid, TP_owner, TP_renter
         fin_dir: Directory containing finance CSVs
         vis_dir: Output directory for visualizations
         severe_years: Optional list of severe flood years to highlight

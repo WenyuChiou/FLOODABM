@@ -40,7 +40,7 @@ __all__ = ["build_fast_predictors", "bayes_fast_predictor"]
 # Configuration Constants
 # =============================================================================
 
-FEATURES = ["TP", "CP", "SP"]  # Trust in Policymaker, Community Perception, Self-efficacy
+FEATURES = ["TP", "CP", "SP"]  # Threat perception, coping perception, stakeholder perception
 ACTIONS = ["FI", "EH", "BP", "RL"]  # Flood Insurance, Elevation, Barrier Protection, Relocation
 
 
@@ -813,9 +813,9 @@ def build_fast_predictors(
             """Predict action probabilities for given psychological features.
             
             Args:
-                TP: Trust in Policymaker scores (N,)
-                CP: Community Perception scores (N,)
-                SP: Self-Efficacy perception scores (N,)
+                TP: Threat Perception scores (N,)
+                CP: Coping Perception scores (N,)
+                SP: Stakeholder perception scores (N,)
                 
             Returns:
                 Dict mapping action names (FI, EH, BP, RL) to probability arrays (N,)

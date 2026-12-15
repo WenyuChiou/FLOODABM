@@ -1,14 +1,36 @@
 from __future__ import annotations
 
+import gc
 from pathlib import Path
+import weakref
 
 import matplotlib
+import numpy as np
 import pandas as pd
 import pytest
 
 matplotlib.use("Agg", force=True)
 
 from utils import plots
+
+
+def test_next_plot_releases_the_closed_canvas():
+    from matplotlib import pyplot as plt
+
+    automatic_collection = gc.isenabled()
+    gc.disable()
+    try:
+        with matplotlib.rc_context():
+            figure = plt.figure(figsize=(1, 1), dpi=20)
+            canvas = weakref.ref(figure.canvas)
+            figure.canvas.draw()
+            plt.close(figure)
+            del figure
+            plots._set_style()
+            assert canvas() is None
+    finally:
+        if automatic_collection:
+            gc.enable()
 
 
 COLUMNS = [
@@ -132,8 +154,10 @@ def test_finance_plots_use_household_weights_from_tract_output(tmp_path):
     assert owner["n_households"].sum() == 12
     assert owner["payout_usd"].sum() == 800
     root = tmp_path / "visualization"
+    rng_before = np.random.get_state()
     plot_fin_cost_owner_renter(finance, root)
     plot_payout_owner_renter(finance, root)
+    np.testing.assert_equal(np.random.get_state(), rng_before)
     assert list(root.rglob("stacked_financial_cost_premium_plus_oop_owner_renter.png"))
     assert list(root.rglob("payout_owner_renter.png"))
 

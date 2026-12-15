@@ -19,6 +19,14 @@ FLOODABM simulates how homeowners and renters make flood adaptation decisions ac
 
 The flood model calculates household losses. The public tract-depth benchmark updates household threat perception (TP) with a tract-level ground-up loss (GUL) ratio. The optional household-point TP configuration uses each household's own GUL and exposed asset value. Adaptation decisions then change insurance, vulnerability, or exposure for the next year.
 
+### Reproduce the WRR results
+
+| Study version | Inputs and entry point |
+| --- | --- |
+| NSI foundation-height study (v1.3.0) | Run [the NSI replay and verification commands](docs/WRR_NSI.md) with three separately supplied inputs. The experiment pairs 50 adaptation draws with 50 relocation counterfactuals and one shared no-adaptation control. |
+| Revised household-point study (v1.2.0) | Use the two checksum-verified study CSVs and `config/wrr_household_tp_35_45.yaml`. The 2011–2023 runs use adaptation draws 01, 02 and 50 plus a matched no-adaptation control. The annual homeowner FI decision band inside the SFHA is 35–45%. Initial insurance comes from each household's input row. [Inputs, seeds and commands](docs/FIXED_POINT_SIMULATION.md#replay-the-wrr-household-point-experiment) |
+| Submitted tract-depth benchmark (v1.1.0) | The release bundles the inputs for the 50 paired draws. The default quick start below uses this configuration. [Run and check the published benchmark](docs/REPRODUCIBILITY.md) |
+
 ## Project Structure
 
 ```
@@ -136,7 +144,7 @@ projections, future-behavior + CAT studies):
 
 ## Configuration
 
-All parameters are defined in `config/abm_params.yaml`, organized into:
+The public tract-depth configuration in `config/abm_params.yaml` groups the parameters as follows.
 
 - **Threat perception** -- shock amplitude, decay rates (owner vs renter)
 - **Action dynamics** -- elevation caps, buyout/relocation toggles, draw bounds
@@ -148,7 +156,7 @@ All parameters are defined in `config/abm_params.yaml`, organized into:
 The formal ensemble uses `scripts/utilities/run_mc100_local.py` to run both
 scenarios with fixed settings. See the [simulation guide](docs/REPRODUCIBILITY.md).
 
-## Simulation Flow
+## Tract-depth benchmark simulation flow
 
 1. Load the model configuration and initial household inventory.
 2. For each year from 2011 through 2023, sample flood depths for each
@@ -174,6 +182,17 @@ By default, results are saved under `outputs/<model>/<scenario>/`:
 | `visualization/` | Figures (when plotting is enabled) |
 
 ## Generate figures
+
+The [NSI study guide](docs/WRR_NSI.md) explains how to regenerate the annual
+finance, action and matched relocation data used in the current analysis.
+
+For the earlier household-point Figure 5, run
+`python -m scripts.utilities.render_wrr_household_figure5 --output Figure_05.png`.
+The command uses the bundled annual aggregates. The [household-point figure
+guide](docs/FIXED_POINT_SIMULATION.md#redraw-the-revised-figure-5) gives the
+command for newly simulated data and the manuscript PNG hash.
+
+### Submitted tract-depth benchmark
 
 From a fresh clone, generate Figures 5–8 and 11 directly as PNGs from the
 bundled results. The exact-render environment uses Python 3.14.0 and local
@@ -205,9 +224,9 @@ If you use FLOODABM, cite the paper and the software version you ran:
 
 > Chiou, W., Yang, Y. C. E., Tanaka, T., Jamrussri, S., & Feng, S. (2026). Household flood adaptation and financial outcomes: A coupled human-flood modeling analysis of homeowners and renters. *Water Resources Research* (under review).
 
-> Chiou, W., Yang, Y. C. E., Tanaka, T., Jamrussri, S., & Feng, S. (2026). *FLOODABM: A coupled agent-based and catastrophe flood modeling framework for household flood adaptation* (v1.1.0) [Software]. Zenodo. https://doi.org/10.5281/zenodo.24451590
+> Chiou, W., Yang, Y. C. E., Tanaka, T., Jamrussri, S., & Feng, S. (2026). *FLOODABM: A coupled agent-based and catastrophe flood modeling framework for household flood adaptation* (v1.3.0) [Software]. [GitHub release](https://github.com/WenyuChiou/FLOODABM/releases/tag/v1.3.0)
 
-For v1.2.0, use the citation metadata in this checkout and the [GitHub release](https://github.com/WenyuChiou/FLOODABM/releases/tag/v1.2.0). Version 1.0.0 remains available as the [original-submission archive](https://doi.org/10.5281/zenodo.20587986).
+For historical runs, cite the corresponding [v1.2.0 household-point study](https://doi.org/10.5281/zenodo.24847897), [v1.1.0 tract-depth benchmark](https://doi.org/10.5281/zenodo.24451590) or [v1.0.0 original submission](https://doi.org/10.5281/zenodo.20587986).
 
 ## License
 

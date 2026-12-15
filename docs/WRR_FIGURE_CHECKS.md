@@ -1,4 +1,10 @@
-# Checking reproduced WRR figures
+# Checking the submitted tract-depth figures (v1.1.0)
+
+The bundled series and pixel references on this page belong to the tract-depth
+study. The revised household-point runs have a different Figure 5, comparing
+payouts, paid claims and policies in force. Start with the [household-point
+replay guide](FIXED_POINT_SIMULATION.md#replay-the-wrr-household-point-experiment)
+for those runs.
 
 The figure reference uses the final high-resolution reviewer-revision PNGs, not
 the copies embedded in Word. The clone-only result plots are Figures 5–9 and

@@ -35,6 +35,7 @@ jobs:
           tests/test_fixed_point_compact_plots.py
           tests/test_fixed_point_exposure.py
           tests/test_fixed_point_finance.py
+          tests/test_wrr_nsi.py
           tests/test_sfha_fi_thresholds.py
           tests/test_revised_benchmark_integrity.py
 

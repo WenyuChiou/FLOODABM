@@ -23,7 +23,7 @@ The flood model calculates household losses. The public tract-depth benchmark up
 
 | Study version | Inputs and entry point |
 | --- | --- |
-| NSI foundation-height study (working specification) | Run [the NSI replay and verification commands](docs/WRR_NSI.md) with three separately supplied inputs. The experiment pairs 50 adaptation draws with 50 relocation counterfactuals and one shared no-adaptation control. |
+| NSI foundation-height study (v1.3.0) | Run [the NSI replay and verification commands](docs/WRR_NSI.md) with three separately supplied inputs. The experiment pairs 50 adaptation draws with 50 relocation counterfactuals and one shared no-adaptation control. |
 | Revised household-point study (v1.2.0) | Use the two checksum-verified study CSVs and `config/wrr_household_tp_35_45.yaml`. The 2011–2023 runs use adaptation draws 01, 02 and 50 plus a matched no-adaptation control. The annual homeowner FI decision band inside the SFHA is 35–45%. Initial insurance comes from each household's input row. [Inputs, seeds and commands](docs/FIXED_POINT_SIMULATION.md#replay-the-wrr-household-point-experiment) |
 | Submitted tract-depth benchmark (v1.1.0) | The release bundles the inputs for the 50 paired draws. The default quick start below uses this configuration. [Run and check the published benchmark](docs/REPRODUCIBILITY.md) |
 
@@ -224,9 +224,9 @@ If you use FLOODABM, cite the paper and the software version you ran:
 
 > Chiou, W., Yang, Y. C. E., Tanaka, T., Jamrussri, S., & Feng, S. (2026). Household flood adaptation and financial outcomes: A coupled human-flood modeling analysis of homeowners and renters. *Water Resources Research* (under review).
 
-> Chiou, W., Yang, Y. C. E., Tanaka, T., Jamrussri, S., & Feng, S. (2026). *FLOODABM: A coupled agent-based and catastrophe flood modeling framework for household flood adaptation* (v1.2.0) [Software]. [Zenodo](https://doi.org/10.5281/zenodo.24847897)
+> Chiou, W., Yang, Y. C. E., Tanaka, T., Jamrussri, S., & Feng, S. (2026). *FLOODABM: A coupled agent-based and catastrophe flood modeling framework for household flood adaptation* (v1.3.0) [Software]. [GitHub release](https://github.com/WenyuChiou/FLOODABM/releases/tag/v1.3.0)
 
-For historical runs, cite the corresponding [v1.1.0 tract-depth benchmark](https://doi.org/10.5281/zenodo.24451590) or [v1.0.0 original submission](https://doi.org/10.5281/zenodo.20587986).
+For historical runs, cite the corresponding [v1.2.0 household-point study](https://doi.org/10.5281/zenodo.24847897), [v1.1.0 tract-depth benchmark](https://doi.org/10.5281/zenodo.24451590) or [v1.0.0 original submission](https://doi.org/10.5281/zenodo.20587986).
 
 ## License
 

@@ -1,15 +1,49 @@
-"""Helper functions for main.py year-loop operations."""
-
+"""Tract diagnostics and action counts derived from household events."""
 from __future__ import annotations
-from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
-from utils._helpers import (
-    _standardize_has_FI_from_dec,
-    _action_share_owner_renter_by_tract,
-    finalize_has_fi,
-)
+
+def _action_share_owner_renter_by_tract(dec: pd.DataFrame) -> pd.DataFrame:
+    """
+    Return: Annual x Per Tract "Owner specific column" + "Renter specific column" summary table
+    Columns:
+      year, tract_geoid,
+      owner_N_total, owner_n_FI..owner_n_DN, owner_share_FI..owner_share_DN,
+      renter_N_total, renter_n_FI..renter_n_DN, renter_share_FI..renter_share_DN
+    """
+    d = dec.copy()
+    d["tract_geoid"] = d["tract_geoid"].astype(str)
+    d["group"] = d["group"].str.lower().map({"owner": "owner", "renter": "renter"}).fillna("owner")
+    d["action"] = d["action"].astype(str)
+
+    OWNER_ACTIONS  = ["FI", "EH", "BP", "DN"]
+    RENTER_ACTIONS = ["FI", "RL", "DN"]
+
+    out_list = []
+    for (yy, tg), gdf in d.groupby(["year", "tract_geoid"]):
+        # owner
+        g_owner = gdf[gdf["group"].isin(["owner", "homeowner"])]
+        cnt_o = g_owner.groupby("action").size().reindex(OWNER_ACTIONS, fill_value=0)
+        N_owner = int(cnt_o.sum())
+        row = {"year": yy, "tract_geoid": tg, "owner_N_total": N_owner}
+        for a in OWNER_ACTIONS:
+            row[f"owner_n_{a}"] = int(cnt_o.get(a, 0))
+            row[f"owner_share_{a}"] = (row[f"owner_n_{a}"] / N_owner) if N_owner > 0 else 0.0
+
+        # renter
+        g_renter = gdf[gdf["group"] == "renter"]
+        cnt_r = g_renter.groupby("action").size().reindex(RENTER_ACTIONS, fill_value=0)
+        N_renter = int(cnt_r.sum())
+        row["renter_N_total"] = N_renter
+        for a in RENTER_ACTIONS:
+            row[f"renter_n_{a}"] = int(cnt_r.get(a, 0))
+            row[f"renter_share_{a}"] = (row[f"renter_n_{a}"] / N_renter) if N_renter > 0 else 0.0
+
+        out_list.append(row)
+
+    return pd.DataFrame(out_list)
 
 
 def build_flood_bookkeeping_rows(
@@ -36,17 +70,6 @@ def build_flood_bookkeeping_rows(
             "is_flood_owner": is_flood_owner, "is_flood_renter": is_flood_renter, "is_flood_any": is_flood_any,
         })
     return rows
-
-
-def save_decisions_and_update_prev(
-    dec: pd.DataFrame, STATE: pd.DataFrame, year: int, DEC_DIR: Path, *, save_detail: bool = True
-) -> pd.DataFrame:
-    """Return next-year insurance and optionally save household decisions."""
-    if save_detail:
-        if {"i", "i_orig", "hh_idx_within_group"}.issubset(STATE.columns):
-            dec = dec.merge(STATE[["i", "i_orig", "hh_idx_within_group"]], on="i", how="left")
-        dec.to_csv(DEC_DIR / f"decisions_mgmix_{year}.csv", index=False, encoding="utf-8-sig")
-    return _standardize_has_FI_from_dec(dec).sort_values("i").reset_index(drop=True)
 
 
 def fixed_action_panel_row(
@@ -109,131 +132,3 @@ def action_shares(dec: pd.DataFrame, STATE_NEXT: pd.DataFrame) -> pd.DataFrame:
     split_tbl = split_tbl.merge(cov[["tract_geoid","eh_coverage_owner_cum"]], on="tract_geoid", how="left")
     split_tbl["eh_coverage_owner_cum"] = split_tbl["eh_coverage_owner_cum"].fillna(0.0)
     return split_tbl
-
-
-def save_action_shares(
-    table: pd.DataFrame, year: int, decisions_dir: Path,
-) -> None:
-    table.to_csv(decisions_dir / f"action_share_owner_renter_tract_{year}.csv", index=False, encoding="utf-8-sig")
-
-
-def append_tp_trajectory(
-    psy_df: pd.DataFrame, year: int, tp_rows: list[dict]
-) -> None:
-    """Append TP trajectory records for this year."""
-    tprec = psy_df[["tract_geoid","TP_owner","TP_renter"]].copy()
-    tprec["year"] = year
-    tprec["phase"] = "after"
-    tp_rows.extend(tprec[["year","tract_geoid","TP_owner","TP_renter","phase"]].to_dict("records"))
-
-
-def advance_state_for_next_year(
-    STATE: pd.DataFrame, STATE_NEXT: pd.DataFrame, year: int,
-    OWNER_SHARE: dict | None = None,
-) -> pd.DataFrame:
-    """Mark backfill households and prepare state for next year.
-
-    Backfill households (from RL/BP dynamics) get default psych values
-    sampled from their group's Beta distributions.
-    """
-    prev_ids = set(STATE["i"].astype(int))
-    STATE = STATE_NEXT.copy()
-    STATE["tract_geoid"] = STATE["tract_geoid"].astype(str)
-    if "elev_ft_total" not in STATE.columns:
-        STATE["elev_ft_total"] = 0.0
-    STATE["elev_ft_total"] = pd.to_numeric(STATE["elev_ft_total"], errors="coerce").fillna(0.0)
-    new_mask = ~STATE["i"].astype(int).isin(prev_ids)
-    if "is_backfill" not in STATE.columns:
-        STATE["is_backfill"] = False
-    if "year_created" not in STATE.columns:
-        STATE["year_created"] = np.nan
-    STATE.loc[new_mask, "is_backfill"] = True
-    STATE.loc[new_mask, "year_created"] = year
-    STATE.loc[new_mask, "elev_ft_total"] = 0.0
-
-    # Initialize psych columns for backfill households
-    if new_mask.any():
-        from modules.actions.tp import (
-            BETA_PARAMS_OWNER_DEFAULT, BETA_PARAMS_RENTER_DEFAULT,
-        )
-        rng_bf = np.random.RandomState(int(year) * 1000 + new_mask.sum())
-        new_idx = STATE.index[new_mask]
-        new_grp = STATE.loc[new_idx, "group"].astype(str).str.lower()
-        for var in ["TP", "CP", "SP", "SC", "PA"]:
-            init_col = f"{var}_init"
-            if init_col not in STATE.columns:
-                continue
-            for grp_name, beta_dict in [("owner", BETA_PARAMS_OWNER_DEFAULT),
-                                         ("renter", BETA_PARAMS_RENTER_DEFAULT)]:
-                grp_mask = new_grp.eq(grp_name)
-                n_grp = grp_mask.sum()
-                if n_grp > 0:
-                    a, b = beta_dict.get(var, (2.0, 2.0))
-                    STATE.loc[new_idx[grp_mask], init_col] = rng_bf.beta(
-                        max(a, 1e-6), max(b, 1e-6), size=n_grp
-                    )
-        # Set live TP = TP_init for backfill; t_clock = 0
-        if "TP" in STATE.columns and "TP_init" in STATE.columns:
-            STATE.loc[new_idx, "TP"] = STATE.loc[new_idx, "TP_init"].astype(float)
-        if "t_clock" in STATE.columns:
-            STATE.loc[new_idx, "t_clock"] = 0.0
-
-    return STATE
-
-
-def save_next_year_state(
-    STATE: pd.DataFrame, year: int, dec_prev: pd.DataFrame, STATES_DIR: Path
-) -> None:
-    """Save next-year state snapshot with sticky FI."""
-    STATE_OUT = STATE.copy()
-    STATE_OUT["tract_geoid"] = STATE_OUT["tract_geoid"].astype(str)
-    STATE_OUT.insert(1, "year", year + 1)
-    STATE_OUT = finalize_has_fi(STATE_OUT, dec_prev=dec_prev, sticky=False)
-    STATE_OUT.to_csv(STATES_DIR / f"state_next_{year+1}.csv", index=False, encoding="utf-8-sig")
-    print(f"[OK] Final state (year {year+1}) saved to: {STATES_DIR / f'state_next_{year+1}.csv'}")
-
-
-def handle_no_action_year(
-    STATE: pd.DataFrame, year: int, DEC_DIR: Path, tp_rows: list[dict], TRACT_PSY: pd.DataFrame | None,
-    *, save_detail: bool = True, include_annual_counts: bool = False,
-    action_tables: list[pd.DataFrame] | None = None,
-    save_annual_shares: bool | None = None,
-) -> pd.DataFrame:
-    """Record a no-adaptation year and carry event policies into the next year.
-
-    Fixed-point counts retain the active household denominators. Collect
-    tract action shares for the cross-year table when requested and write
-    the annual compatibility CSV according to save_annual_shares.
-    """
-    dec = pd.DataFrame({
-        "i": STATE["i"].astype(int),
-        "tract_geoid": STATE["tract_geoid"].astype(str),
-        "group": STATE["group"],
-        "action": "None",
-        "has_FI": pd.to_numeric(STATE.get("has_FI", 0), errors="coerce").fillna(0).astype(int),
-    })
-    if save_detail:
-        dec.to_csv(DEC_DIR / f"decisions_mgmix_{year}.csv", index=False, encoding="utf-8-sig")
-
-    if include_annual_counts:
-        # A no-action year still has an active population and actual denominators.
-        shares = action_shares(dec.assign(year=year, action="DN"), STATE)
-        if action_tables is not None:
-            action_tables.append(shares)
-        write_year = action_tables is None if save_annual_shares is None else save_annual_shares
-        if write_year:
-            save_action_shares(shares, year, DEC_DIR)
-        return dec[["i", "has_FI"]].sort_values("i").reset_index(drop=True)
-
-    split_tbl = pd.DataFrame({"tract_geoid": sorted(set(STATE["tract_geoid"].astype(str)))})
-    for col in [
-        "owner_share_FI","owner_share_EH","owner_share_BP","owner_share_DN",
-        "renter_share_FI","renter_share_RL","renter_share_DN","eh_coverage_owner_cum",
-    ]:
-        split_tbl[col] = 0.0
-    split_tbl.to_csv(DEC_DIR / f"action_share_owner_renter_tract_{year}.csv", index=False, encoding="utf-8-sig")
-
-    if TRACT_PSY is not None:
-        append_tp_trajectory(TRACT_PSY, year, tp_rows)
-
-    return dec[["i","has_FI"]].sort_values("i").reset_index(drop=True)

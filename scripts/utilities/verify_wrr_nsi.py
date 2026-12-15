@@ -9,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from modules.nsi_study import PAYMENT_SHARE, PRICE
+from modules.actions.bayes_fast_predictors import MODEL_SHA256
 from scripts.utilities.run_wrr_nsi import HASHES, ROOT
 from utils.fixed_point_outputs import file_sha256
 
@@ -34,7 +35,7 @@ def verify(root, draws, buyers=False):
         for draw in ([0] if arm == "none" else draws):
             case = root / arm / f"{draw:02}"
             info = json.loads((case / "complete.json").read_bytes())
-            expected = dict(arm=arm, draw=draw, inputs_sha256=HASHES, payment_share=PAYMENT_SHARE,
+            expected = dict(arm=arm, draw=draw, inputs_sha256=HASHES, model_sha256=MODEL_SHA256, payment_share=PAYMENT_SHARE,
                             fallback_ft=1, price={str(k): v for k, v in PRICE.items()},
                             include_buyers=(arm == "base" and buyers))
             for key, value in expected.items():

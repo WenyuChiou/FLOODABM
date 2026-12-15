@@ -5,16 +5,14 @@ import argparse
 from hashlib import sha256
 from io import BytesIO
 import json
-import os
 from pathlib import Path
 from zipfile import ZipFile
 
 import pandas as pd
 import yaml
 
-from main import ROOT, run_single_scenario
+from modules.simulation import ROOT, run_single_scenario
 from modules.nsi_study import NSIStudy
-from scripts.utilities.run_mc100_local import decision_seed, posterior_index
 from utils.fixed_point_outputs import file_sha256, source_revision
 
 CONFIG = ROOT / "config" / "wrr_household_tp_35_45.yaml"
@@ -22,7 +20,7 @@ HASHES = {
     "households": "3d23dcd3bbe11c28ddffaa2af01e0a4c3d26f08e40f2f491041f68a6cb920bd1",
     "rental_slots": "83e0229e8e98b941a610d736c0c6f5a288c6b75c508ba6f108c4c7b0d0263b3e",
     "lookup": "d9f3e42979f397898960fa2aba8b76d4b3297926c3a0819e7620d77890a80b2a",
-    "config_lf": "5f3b58ff815e4d2f4677a8c5effeb38da158853286a1cd41e711689b4e3a74ea",
+    "config_lf": "f27bb36c0d7531a279ab843e92fbeb137251e0cd19ec9017bee9593a76390075",
 }
 
 
@@ -66,26 +64,14 @@ def main(argv=None):
     study.settings["inputs_sha256"] = HASHES
     # The shared no-adaptation control uses draw 1's actual stream, with label 00.
     number = args.draw or 1
-    seed, posterior = decision_seed(number), posterior_index(number)
+    seed, posterior = 90001 + 37 * (number - 1), 96 * (number - 1)
     dest = root / args.arm / f"{args.draw:02d}"
     if dest.resolve().is_relative_to(ROOT):
         parser.error("Study directory resolves into the checkout")
     dest.mkdir(parents=True, exist_ok=False)
     config = dest / "case.yaml"
     config.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    original = os.environ.get("FLOODABM_POSTERIOR_IDX")
-    os.environ["FLOODABM_POSTERIOR_IDX"] = str(posterior)
-    try:
-        run_single_scenario([
-            "--config", str(config), "--scenario", "worst" if args.arm == "none" else "baseline",
-            "--decision-seed", str(seed), "--years", "13", "--out-root", str(dest / "native"),
-            "--output-mode", "minimal", "--no-plots",
-        ], nsi_study=study)
-    finally:
-        if original is None:
-            os.environ.pop("FLOODABM_POSTERIOR_IDX", None)
-        else:
-            os.environ["FLOODABM_POSTERIOR_IDX"] = original
+    run_single_scenario(cfg, study, dest / "native", seed, posterior)
     if study.direct_counts[0] != 27930 or study.finance[0].households.sum() != 33129:
         raise ValueError("Unexpected initial NSI assignment")
     report = dict(**study.settings, source=source_revision(ROOT), decision_seed=seed,

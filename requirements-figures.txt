@@ -1,0 +1,7 @@
+-r requirements-benchmark.txt
+PyMuPDF==1.26.7
+geopandas==1.1.2
+pyogrio==0.12.1
+pyproj==3.7.2
+shapely==2.1.2
+rasterio==1.5.0

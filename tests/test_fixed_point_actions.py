@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from modules.actions.fixed_point import apply_fixed_point_actions
-from modules.actions.pipeline import run_one_year_mgmix_fast
+from modules.actions.pipeline import run_household_decisions_for_year
 
 
 def _points():
@@ -104,7 +104,7 @@ def test_nullable_depth_excludes_an_unavailable_destination():
     assert decisions["destination_unit_id"].tolist() == ["u3"]
 
 
-def test_transition_callback_bypasses_legacy_destination_and_dynamics():
+def test_transition_callback_receives_post_decision_state():
     state = pd.DataFrame({"i": [1], "group": ["renter"], "tract_geoid": ["001"], "TP": [0.0]})
 
     class Predictor:
@@ -118,19 +118,18 @@ def test_transition_callback_bypasses_legacy_destination_and_dynamics():
 
     # Patch only collaborators whose detailed behavior is outside this hook test.
     import modules.actions.pipeline as pipeline
-    old_update, old_predict, old_decide, old_legacy = pipeline.update_household_tp, pipeline.predict_by_group, pipeline.sequential_decision_fast, pipeline._apply_action_dynamics
+    old_update, old_predict, old_decide = pipeline.update_household_tp, pipeline.predict_by_group, pipeline.sequential_decision_fast
     try:
         pipeline.update_household_tp = lambda **kwargs: kwargs["state"]
         pipeline.predict_by_group = lambda *args: {}
         pipeline.sequential_decision_fast = lambda *args, **kwargs: pd.DataFrame({"action": ["DN"], "ELEV_FT": [0.0], "POLICY_NAME": [""]})
-        pipeline._apply_action_dynamics = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("legacy dynamics called"))
-        dec, state_next, changes = run_one_year_mgmix_fast(
+        dec, state_next, changes = run_household_decisions_for_year(
             year=2030, state=state, predictor_owner=Predictor(), predictor_renter=Predictor(), params_owner=None,
-            params_renter=None, tp_cfg=None, ratio_by_tract={}, overlay_policy_names={}, rng=np.random.RandomState(1),
-            depth_m_by_tract={"001": 2.0}, transition=transition,
+            params_renter=None, tp_cfg=None, ratio_by_household=pd.Series({1: 0.0}), overlay_policy_names={}, rng=np.random.RandomState(1),
+            transition=transition,
         )
     finally:
-        pipeline.update_household_tp, pipeline.predict_by_group, pipeline.sequential_decision_fast, pipeline._apply_action_dynamics = old_update, old_predict, old_decide, old_legacy
+        pipeline.update_household_tp, pipeline.predict_by_group, pipeline.sequential_decision_fast = old_update, old_predict, old_decide
     assert seen["columns"][:4] == ["i", "group", "tract_geoid", "year"]
     assert bool(dec.at[0, "fixed"]) and bool(state_next.at[0, "fixed"])
     assert changes == {"fixed": 1}

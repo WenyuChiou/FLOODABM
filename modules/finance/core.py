@@ -49,7 +49,7 @@ def _apply_policy_fills(
 ) -> None:
     """
     Fill/override policy columns from dict following precedence.
-    
+
     Precedence (lowest to highest):
       (1) global defaults (limit=inf, deductible=0)
       (2) scalar constants in policy
@@ -124,10 +124,6 @@ def apply_financials(
     colmap: Optional[Dict[str, str]] = None,
     policy: Optional[Dict[str, Any]] = None,
     policy_overwrite: bool = False,
-    dec: Optional[pd.DataFrame] = None,
-    idxer: Optional[pd.DataFrame] = None,
-    year: Optional[int] = None,
-    gate_by_decisions: bool = True,
     premium: Optional[Dict[str, Any]] = None,
     owner_insures_both: bool = False,
     include_usd: bool = True,
@@ -138,8 +134,6 @@ def apply_financials(
     convention. The caller computes gross loss less payout for all households
     separately. include_usd adds unit-converted columns to the kUSD ledger.
     """
-    # Import at runtime to avoid circular imports
-    from .decisions import _apply_decisions_gating, _infer_year_from_df
     from .premium import compute_premiums_per_household
 
     # ---- column map & copy ----
@@ -199,19 +193,7 @@ def apply_financials(
     else:
         payout_contents = payout_cont_all.where(is_renter | (~is_owner & ~is_renter), 0.0)
 
-    # ---- (4) decision gating ----
-    out["payout_structure_kUSD"] = pd.to_numeric(payout_structure, errors="coerce").fillna(0.0)
-    out["payout_contents_kUSD"] = pd.to_numeric(payout_contents, errors="coerce").fillna(0.0)
-
-    if gate_by_decisions:
-        yr = year if year is not None else _infer_year_from_df(out)
-        out = _apply_decisions_gating(out, dec=dec, idxer=idxer, year=yr)
-
-    # Read back after gating
-    payout_structure = pd.to_numeric(out.get("payout_structure_kUSD", 0.0), errors="coerce").fillna(0.0)
-    payout_contents = pd.to_numeric(out.get("payout_contents_kUSD", 0.0), errors="coerce").fillna(0.0)
-
-    # ---- (5) OOP after gating ----
+    # Coverage here comes from the event-year policy, before new decisions.
     oop_structure = (g_struct - payout_structure).clip(lower=0.0)
     oop_contents = (g_cont - payout_contents).clip(lower=0.0)
 

@@ -1,4 +1,4 @@
-"""Optional WRR NSI experiment. All monetary adjustments occur after the TP input is computed."""
+"""WRR NSI experiment. Monetary adjustments follow the household TP calculation."""
 from __future__ import annotations
 
 from hashlib import sha256

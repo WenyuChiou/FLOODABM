@@ -55,7 +55,6 @@ def render_fixed_point_plots(run_dir: Path, figure_dir: Path, *, all_plots: bool
         plots.plot_all_outputs(
             tp, finance_dir, figure_dir, run_dir=run_dir, analysis_dir=figure_dir / "analysis",
             severe_years=severe_years,
-            impact_years=tuple(sorted(int(year) for year, source in year_map.items() if source in (2014, 2021))),
         )
         return
 
@@ -63,8 +62,8 @@ def render_fixed_point_plots(run_dir: Path, figure_dir: Path, *, all_plots: bool
     figure_dir.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".diagnostic-", dir=figure_dir) as temporary:
         staged = Path(temporary)
-        plots.plot_cumulative_payout_from_tract(finance_dir, staged, severe_years, prefer_aggregate=True)
-        plots.plot_annual_flood_damage_from_tract(finance_dir, staged, severe_years, prefer_aggregate=True)
+        plots.plot_cumulative_payout_from_tract(finance_dir, staged, severe_years)
+        plots.plot_annual_flood_damage_from_tract(finance_dir, staged, severe_years)
         figures = {name: file_sha256(staged / name) for name in DIAGNOSTIC_PLOTS}
         if any(file_sha256(run_dir / name) != digest for name, digest in sources.items()):
             raise ValueError("The fixed-point source changed during plotting")

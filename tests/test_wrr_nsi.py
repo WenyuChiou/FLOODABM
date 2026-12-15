@@ -43,7 +43,7 @@ def test_adjustment_keyed_by_id_and_no_new_floor_cutoff(monkeypatch):
 
     monkeypatch.setattr(vuln_for_tp, "compute_losses_quick", quick)
     kwargs = dict(modules_root=Path("."), ffe_ft=1., owner_contents_ratio=0.57)
-    vuln_for_tp.compute_fixed_point_losses(state, depths, **kwargs)
+    vuln_for_tp.compute_fixed_point_losses(state, depths, foundation_ft=pd.Series({8: 1., 3: 1.}), **kwargs)
     event, _ = vuln_for_tp.compute_fixed_point_losses(
         state, depths, foundation_ft=pd.Series({8: 1., 3: 2.5}), **kwargs)
     assert seen == [[6., 1.], [7.5, 1.]]
@@ -121,7 +121,7 @@ def test_verifier_rehashes_files_even_with_completion_record(tmp_path):
     case = tmp_path / "none" / "00"
     case.mkdir(parents=True)
     info = dict(arm="none", draw=0, price=PRICE, payment_share=0.8, fallback_ft=1,
-                include_buyers=False, inputs_sha256=run_wrr_nsi.HASHES,
+                include_buyers=False, inputs_sha256=run_wrr_nsi.HASHES, model_sha256=verify_wrr_nsi.MODEL_SHA256,
                 files={"finance_00.csv": "obsolete"})
     (case / "complete.json").write_text(json.dumps(info))
     (case / "finance_00.csv").write_text("changed")
@@ -144,7 +144,7 @@ def test_reference_digest_detects_changed_seed_or_cohort_with_identical_csvs(tmp
                 files[path.name] = sha256(b"fixture").hexdigest()
             tokens = {"pair": str(draw)} if draw else {}
             info = dict(arm=arm, draw=draw, price=PRICE, payment_share=0.8, fallback_ft=1,
-                        include_buyers=False, inputs_sha256=run_wrr_nsi.HASHES,
+                        include_buyers=False, inputs_sha256=run_wrr_nsi.HASHES, model_sha256=verify_wrr_nsi.MODEL_SHA256,
                         decision_seed=123, posterior=0, tokens=tokens, files=files)
             (case / "complete.json").write_text(json.dumps(info))
             records.append([arm, draw, 123, 0, tokens, files])

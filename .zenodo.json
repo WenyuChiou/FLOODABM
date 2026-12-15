@@ -1,15 +1,29 @@
 {
   "title": "FLOODABM: A coupled agent-based and catastrophe flood modeling framework for household flood adaptation",
-  "description": "Coupled agent-based (ABM) and catastrophe (CAT) flood modeling framework that simulates how homeowners and renters adapt to repeated flooding (flood insurance, elevation, buyout, relocation) in the Passaic River Basin, New Jersey, 2011-2023. This release adds an optional household study using NSI foundation heights, matched relocation comparisons and verified financial and behavioral outputs. It retains the public tract-depth benchmark and the uniform-floor household workflow. The household study inputs are supplied separately.",
-  "version": "v1.3.0",
+  "description": "Coupled agent-based (ABM) and catastrophe (CAT) flood modeling framework that simulates how homeowners and renters adapt to repeated flooding (flood insurance, elevation, buyout, relocation) in the Passaic River Basin, New Jersey, 2011-2023. The household study uses residential exposure, NSI foundation heights, matched relocation comparisons and separately supplied research inputs.",
   "upload_type": "software",
   "license": "MIT",
   "creators": [
-    {"name": "Chiou, Wenyu", "affiliation": "Lehigh University"},
-    {"name": "Yang, Y. C. Ethan", "affiliation": "Lehigh University"},
-    {"name": "Tanaka, Tomohiro", "affiliation": "Kyoto University"},
-    {"name": "Jamrussri, Sarawut", "affiliation": "Kyoto University"},
-    {"name": "Feng, Shi", "affiliation": "Kyoto University"}
+    {
+      "name": "Chiou, Wenyu",
+      "affiliation": "Lehigh University"
+    },
+    {
+      "name": "Yang, Y. C. Ethan",
+      "affiliation": "Lehigh University"
+    },
+    {
+      "name": "Tanaka, Tomohiro",
+      "affiliation": "Kyoto University"
+    },
+    {
+      "name": "Jamrussri, Sarawut",
+      "affiliation": "Kyoto University"
+    },
+    {
+      "name": "Feng, Shi",
+      "affiliation": "Kyoto University"
+    }
   ],
   "keywords": [
     "agent-based model",

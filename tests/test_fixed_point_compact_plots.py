@@ -90,51 +90,20 @@ def test_compact_action_counts_reject_corrupt_rows(tmp_path: Path, case: str) ->
         plots.plot_action_panels_share_and_counts(decisions, tmp_path / "figures", dpi=20)
 
 
-def test_legacy_household_action_reader_remains_fallback(tmp_path: Path) -> None:
-    decisions = tmp_path / "decisions"
-    decisions.mkdir()
-    pd.DataFrame(
-        [
-            {"i": 1, "group": "owner", "action": "EH", "POLICY_NAME": ""},
-            {"i": 2, "group": "owner", "action": "DN", "POLICY_NAME": ""},
-            {"i": 3, "group": "renter", "action": "RL", "POLICY_NAME": ""},
-        ]
-    ).to_csv(decisions / "decisions_mgmix_2011.csv", index=False)
-
-    plots.plot_action_panels_share_and_counts(decisions, tmp_path / "figures", dpi=30)
-    output = tmp_path / "figures" / "decisions" / "action_panels_share_and_counts_share_only.png"
-    assert output.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+def test_missing_panel_fails_explicitly(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        plots.plot_action_panels_share_and_counts(tmp_path, tmp_path / "figures")
 
 
-def test_plot_all_outputs_probes_finance_headers_only(tmp_path: Path, monkeypatch) -> None:
-    fin_dir = tmp_path / "finance"
-    fin_dir.mkdir()
-    (fin_dir / "finance_households_2011.csv").write_text("year,i\n2011,1\n", encoding="utf-8")
-
-    real_read_csv = plots.pd.read_csv
-    calls = []
-
-    def tracked_read_csv(*args, **kwargs):
-        calls.append(kwargs.get("nrows"))
-        return real_read_csv(*args, **kwargs)
-
-    monkeypatch.setattr(plots.pd, "read_csv", tracked_read_csv)
-    monkeypatch.setattr(plots, "_load_finance_household_years", lambda *_: pytest.fail("full probe"))
-    monkeypatch.setattr(plots, "_load_finance_tract_years", lambda *_: pytest.fail("full probe"))
-    for name in (
-        "plot_tp_outputs", "plot_household_premium_histograms", "plot_fin_cost_owner_renter",
-        "plot_payout_owner_renter", "plot_loss_attribution_stacked_percent",
-        "plot_flood_damage_by_year_box_from_all", "plot_flood_damage_per_household",
-    ):
-        monkeypatch.setattr(plots, name, lambda *args, **kwargs: None)
-
-    plots.plot_all_outputs(pd.DataFrame(), fin_dir, tmp_path / "figures")
-    assert calls == [0]
+def test_no_household_data_fallback(tmp_path):
+    pd.DataFrame({"year":[2011]}).to_csv(tmp_path / "extra.csv",index=False)
+    with pytest.raises(FileNotFoundError):
+        plots._load_finance_tract_years(tmp_path)
 
 
 def test_finance_plots_use_household_weights_from_tract_output(tmp_path):
     from utils.plots import (
-        _finance_metric_rows, _oop_total_usd, _payout_total_usd, _premium_total_usd,
+        _finance_metric_rows,
         plot_fin_cost_owner_renter, plot_payout_owner_renter,
     )
 
@@ -146,9 +115,9 @@ def test_finance_plots_use_household_weights_from_tract_output(tmp_path):
         "owner_payout_total_usd": [800.0, 0.0], "renter_payout_total_usd": [200.0, 0.0],
         "owner_premium_total_usd": [300.0, 60.0], "renter_premium_total_usd": [120.0, 30.0],
         "owner_oop_total_usd": [400.0, 0.0], "renter_oop_total_usd": [100.0, 0.0],
-    }).to_csv(finance / "finance_tract_2011.csv", index=False)
+    }).assign(year=2011).to_csv(finance / "finance_tract_all_years.csv", index=False)
     metric = _finance_metric_rows(
-        finance, (), {"premium": _premium_total_usd, "oop": _oop_total_usd, "payout": _payout_total_usd},
+        finance, (), ("premium","oop","payout"),
     )
     owner = metric.loc[metric["identity"].eq("owner")]
     assert owner["n_households"].sum() == 12
@@ -178,13 +147,15 @@ def test_redirected_finance_plots_keep_flood_damage_rate_lines(tmp_path, monkeyp
     pd.DataFrame({
         "year": [2011], "tract_geoid": [tract],
         "owner_households": [8], "renter_households": [10],
+        "owner_gross_total_usd": [2000], "renter_gross_total_usd": [1250],
+        "gross_total_usd": [3250], "payout_total_usd": [1000],
         "owner_premium_total_usd": [300], "renter_premium_total_usd": [120],
         "owner_oop_total_usd": [400], "renter_oop_total_usd": [100],
         "owner_payout_total_usd": [800], "renter_payout_total_usd": [200],
     }).to_csv(finance / "finance_tract_all_years.csv", index=False)
     pd.DataFrame({
-        "year": [2011, 2011], "tract_geoid": [tract, tract],
-        "identity": ["owner", "renter"], "damage_usd": [2000, 1250],
+        "year": [2011], "tract_geoid": [tract],
+        "owner_usd":[2000], "renter_usd":[1250], "both_usd":[3250],
     }).to_csv(damage / "flood_damage_tract_ALL_years.csv", index=False)
     (run / "exposure_manifest.json").write_text('{"source_year_by_year":{"2011":2011}}', encoding="utf-8")
     (run / "tp_traj.csv").write_text("year,tract_geoid,TP_owner,TP_renter\n", encoding="utf-8")
@@ -204,8 +175,7 @@ def test_redirected_finance_plots_keep_flood_damage_rate_lines(tmp_path, monkeyp
 
     assert rate_lines == {"OOP rate (OOP / flood damage)": [[0.2], [0.08]], "Payout rate": [[0.4], [0.16]]}
 
-@pytest.mark.parametrize("combined", [False, True])
-def test_annual_finance_plots_keep_years_after_all_buyouts(tmp_path, combined):
+def test_annual_finance_plots_keep_years_after_all_buyouts(tmp_path):
     from utils.plots import (
         _load_finance_tract_years, plot_annual_flood_damage_from_tract,
         plot_cumulative_payout_from_tract, plot_flood_damage_by_group_from_tract,
@@ -216,14 +186,10 @@ def test_annual_finance_plots_keep_years_after_all_buyouts(tmp_path, combined):
         "tract_geoid": ["09001000100"], "payout_total_usd": [1000],
         "gross_total_usd": [1500], "owner_gross_total_usd": [1500], "renter_gross_total_usd": [0],
     })
-    if combined:
-        values.assign(year=2011).to_csv(finance / "finance_tract_all_years.csv", index=False)
-        (tmp_path / "exposure_manifest.json").write_text(
-            '{"source_year_by_year": {"2011": 2011, "2012": 2012}}', encoding="utf-8",
-        )
-    else:
-        values.to_csv(finance / "finance_tract_2011.csv", index=False)
-        values.iloc[:0].to_csv(finance / "finance_tract_2012.csv", index=False)
+    values.assign(year=2011).to_csv(finance / "finance_tract_all_years.csv", index=False)
+    (tmp_path / "exposure_manifest.json").write_text(
+        '{"source_year_by_year": {"2011": 2011, "2012": 2012}}', encoding="utf-8",
+    )
     frames = _load_finance_tract_years(finance)
     assert [frame.attrs["year"] for frame in frames] == [2011, 2012]
     assert frames[1].empty

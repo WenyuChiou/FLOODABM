@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+<title>How do household choices change flood losses? — Passaic River Basin, New Jersey</title>
+<defs>
+ <radialGradient id="bg" cx="90%" cy="10%" r="120%"><stop stop-color="#164750"/><stop offset=".76" stop-color="#081619"/></radialGradient>
+ <pattern id="dot" width="31" height="31" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r="1.35" fill="#bde4e5" fill-opacity=".17"/></pattern>
+ <clipPath id="disc"><circle cx="240" cy="240" r="239"/></clipPath>
+</defs>
+<rect x="-40" width="1360" height="640" fill="url(#bg)"/>
+<path d="M-40 0H1320V640H-40Z" fill="url(#dot)"/>
+<g fill="none" stroke="#8de4e6" opacity=".19" stroke-width="1.2" transform="translate(973 316) rotate(-34)">
+<ellipse rx="307" ry="248"/>
+<ellipse rx="338" ry="267"/>
+<ellipse rx="369" ry="286"/>
+<ellipse rx="400" ry="305"/>
+<ellipse rx="431" ry="324"/>
+<ellipse rx="462" ry="343"/>
+<ellipse rx="493" ry="362"/>
+<ellipse rx="524" ry="381"/>
+<ellipse rx="555" ry="400"/>
+<ellipse rx="586" ry="419"/>
+<ellipse rx="617" ry="438"/>
+</g>
+<g transform="translate(736 80)">
+<circle r="241" cx="240" cy="240" fill="#10323a" stroke="#8de4e6" stroke-opacity=".48" stroke-width="2"/>
+<g clip-path="url(#disc)">
+<circle cx="302" cy="85" r="45" fill="#f7d67f"/>
+  <path fill="#1b4950" d="M0 252 Q93 137 175 198 T380 165 T550 160V407H0Z"/>
+  <g transform="translate(123 247) scale(0.76)">
+  <path d="M-70 0v-89l70-55 70 55V0Z" fill="#ecf4f2"/>
+  <path d="M-86-88L0-156l86 68h-172Z" fill="#8de4e6"/>
+  <path d="M-46-66h27v29h-27zm65 0h27v29H19zM-13 0v-26a13 13 0 0 1 26 0V0Z" fill="#0a2329"/>
+  </g><g transform="translate(348 284) scale(0.96)">
+  <path d="M-70 0v-89l70-55 70 55V0Z" fill="#ecf4f2"/>
+  <path d="M-86-88L0-156l86 68h-172Z" fill="#f7d67f"/>
+  <path d="M-46-66h27v29h-27zm65 0h27v29H19zM-13 0v-26a13 13 0 0 1 26 0V0Z" fill="#0a2329"/>
+  </g>
+  <path d="M0 219 Q106 217 192 239 T400 273 T512 288V480H0Z" fill="#266067"/>
+  <path d="M0 227 Q106 225 192 247 T400 281 T512 296" fill="none" stroke="#659f9e" stroke-width="3"/>
+  <g transform="translate(201 348) scale(1.17)">
+  <path d="M-70 0v-89l70-55 70 55V0Z" fill="#ecf4f2"/>
+  <path d="M-86-88L0-156l86 68h-172Z" fill="#8de4e6"/>
+  <path d="M-46-66h27v29h-27zm65 0h27v29H19zM-13 0v-26a13 13 0 0 1 26 0V0Z" fill="#0a2329"/>
+  </g>
+  <path fill="#11404d" d="M0 319 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0 V520H0Z"/>
+  <path d="M-8 318 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0" fill="none" stroke="#8de4e6" stroke-width="5" opacity="1" />
+<path d="M-8 341 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0" fill="none" stroke="#8de4e6" stroke-width="2" opacity="0.875" />
+<path d="M-8 364 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0" fill="none" stroke="#8de4e6" stroke-width="2" opacity="0.75" />
+<path d="M-8 387 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0" fill="none" stroke="#8de4e6" stroke-width="2" opacity="0.625" />
+<path d="M-8 410 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0" fill="none" stroke="#8de4e6" stroke-width="2" opacity="0.5" />
+<path d="M-8 433 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0" fill="none" stroke="#8de4e6" stroke-width="2" opacity="0.375" />
+<path d="M-8 456 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0" fill="none" stroke="#8de4e6" stroke-width="2" opacity="0.25" />
+<path d="M-8 479 q58 -28 116 0 t116 0 t116 0 t116 0 t116 0" fill="none" stroke="#8de4e6" stroke-width="2" opacity="0.125" />
+  <path stroke="#8de4e6" stroke-width="4" stroke-linecap="round" d="M98 89l-13 19m69-45-13 19m64-22-13 19m-72 36-13 19m78-22-13 19m70-22-13 19"/>
+
+</g></g>
+<g font-family="Arial, sans-serif">
+<rect x="78" y="80" width="51" height="6" rx="3" fill="#8de4e6"/>
+<text x="148" y="94" fill="#8de4e6" font-size="30" font-weight="bold" letter-spacing="1">FLOODABM</text>
+<text x="74" y="268" font-size="68" font-weight="bold" letter-spacing="-1.6" fill="#ecf4f2">How do household</text>
+<text x="74" y="346" font-size="68" font-weight="bold" letter-spacing="-1.6" fill="#ecf4f2">choices change</text>
+<text x="74" y="424" font-size="68" font-weight="bold" letter-spacing="-1.6" fill="#8de4e6">flood losses?</text>
+<text x="78" y="560" font-size="30" fill="#c2d7d7">Passaic River Basin, New Jersey</text>
+</g>
+</svg>

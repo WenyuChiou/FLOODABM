@@ -1,5 +1,9 @@
 # WRR data inventory
 
+The [NSI study](WRR_NSI.md) adds a separately supplied foundation lookup to
+the two household-point inputs. The national price factors and reference
+checksums are in the source tree. All three study CSVs stay outside it.
+
 The revised household-point study uses two separately supplied CSVs for the
 initial households and rental destinations. Its [input inventory and hashes](FIXED_POINT_SIMULATION.md#replay-the-wrr-household-point-experiment)
 identify the exact files for the three study draws and no-adaptation control.

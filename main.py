@@ -86,6 +86,7 @@ See config/abm_params.yaml for all configurable parameters.
 """
 from __future__ import annotations
 from pathlib import Path
+from typing import TYPE_CHECKING
 import argparse
 from functools import partial
 import hashlib
@@ -145,6 +146,9 @@ from utils.sa_output_manager import SAOutputManager
 
 from utils.finalize import finalize_and_plot, save_tract_year_tables
 from utils.fixed_point_outputs import source_revision
+
+if TYPE_CHECKING:
+    from modules.nsi_study import NSIStudy
 
 
 def load_depth_distributions(path: Path) -> dict[tuple[int, str], np.ndarray]:
@@ -318,6 +322,8 @@ def run_single_scenario(
     argv: list[str] | None = None,
     scenario_override: str | None = None,
     skip_comparison_plots: bool = False,
+    *,
+    nsi_study: NSIStudy | None = None,
 ) -> tuple[Path, "argparse.Namespace"]:
     """Run one scenario and return its output paths, arguments, and configuration.
 
@@ -327,6 +333,7 @@ def run_single_scenario(
 
     argv supplies CLI arguments and scenario_override selects baseline or worst.
     skip_comparison_plots disables the cross-scenario comparison plots.
+    nsi_study supplies point heights and records the matched WRR study ledgers.
     Return (output_dir, out_root, visualization_dir, args, config).
     """
     
@@ -404,6 +411,8 @@ def run_single_scenario(
     if depths_mode not in {"grid_hist", "fixed_point"}:
         ap.error(f"Unknown hazard.depths_mode: {depths_mode}")
     fixed_point = depths_mode == "fixed_point"
+    if nsi_study is not None and not fixed_point:
+        ap.error("The NSI study requires fixed-point exposure")
     tp_loss_ratio_source = (CFG.get("tp_config") or {}).get("loss_ratio_source", "tract")
     if tp_loss_ratio_source not in ("tract", "household"):
         ap.error(f"Unknown tp_config.loss_ratio_source: {tp_loss_ratio_source}")
@@ -668,6 +677,8 @@ def run_single_scenario(
         if PATH_RENTAL_DESTINATION_POINTS is not None:
             with PATH_RENTAL_DESTINATION_POINTS.open("rb") as source:
                 manifest["rental_destination_points_sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
+        if nsi_study is not None:
+            manifest["nsi_study"] = nsi_study.settings
         (OUTPUT_DIR / "exposure_manifest.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
@@ -813,6 +824,8 @@ def run_single_scenario(
                 STATE_V, exposure.event_depths(STATE_V, source_year),
                 modules_root=MODULES_ROOT, ffe_ft=FFE_FT,
                 owner_contents_ratio=OWNER_CONTENTS_RATIO,
+                foundation_ft=(nsi_study.foundation_heights(STATE_V, FFE_FT)
+                               if nsi_study is not None else None),
             )
             STATE_V_WITH_DMG["event_source_year"] = source_year
             dmap = STATE_V_WITH_DMG.groupby("tract_geoid")["event_depth_m"].mean().to_dict()
@@ -877,6 +890,8 @@ def run_single_scenario(
             if not NO_ACTION and tp_loss_ratio_source == "household" else None
         )
         finance_households = len(FIN_HH2)
+        if nsi_study is not None:
+            nsi_study.record_finance(y, FIN_HH2, STATE_V_WITH_DMG)
         del FIN_HH2, STATE_V_WITH_DMG
 
         # Maintain ordering
@@ -919,6 +934,8 @@ def run_single_scenario(
                     destination_seed=DECISION_SEED, year=y, elevation_ft=EH_ONCE_MIN_FT,
                     apply_rl=APPLY_RL, apply_bp=APPLY_BP,
                 )
+                if nsi_study is not None:
+                    transition = partial(nsi_study.transition, transition, y)
             transition_args = {} if transition is None else {"transition": transition}
             dec, STATE_NEXT_NO_EH, CHG = run_household_decisions_for_year(
                 year=y, state=STATE if exposure is None else STATE_V.drop(columns="year"),

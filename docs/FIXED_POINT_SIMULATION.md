@@ -1,5 +1,9 @@
 # Fixed-point household simulation
 
+For the 50-draw study with building-specific NSI foundation heights and
+matched relocation controls, use [the NSI entry point](WRR_NSI.md).
+The two-input replay below retains the original uniform floor assumption.
+
 The fixed-point run joins each active household's location to the source-year flood depth. The released WRR benchmark still uses the shipped grid-depth configuration and can be reproduced with [the existing commands](REPRODUCIBILITY.md).
 
 ## Run a fixed-point scenario

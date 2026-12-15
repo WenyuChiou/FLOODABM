@@ -288,6 +288,7 @@ def compute_fixed_point_losses(
     modules_root: Path,
     ffe_ft: float,
     owner_contents_ratio: float,
+    foundation_ft: pd.Series | None = None,
 ) -> tuple[pd.DataFrame, dict[str, float]]:
     """Join event depths by household ID and calculate gross losses in kUSD.
 
@@ -315,7 +316,14 @@ def compute_fixed_point_losses(
     cat = event[["event_depth_m", "rcv_kUSD", "contents_kUSD"]].rename(
         columns={"event_depth_m": "depth_m"}
     )
-    cat["ffe_ft_adjust"] = ffe_ft + event["elev_ft_total"]
+    # The study resolves the foundation at the current point after every move.
+    base_height = ffe_ft
+    if foundation_ft is not None:
+        base_height = pd.to_numeric(event["i"].map(foundation_ft), errors="raise")
+        if not np.isfinite(base_height).all() or base_height.lt(0).any():
+            raise ValueError("Foundation heights must be finite and nonnegative")
+        event["effective_ffe_ft"] = base_height + event["elev_ft_total"]
+    cat["ffe_ft_adjust"] = base_height + event["elev_ft_total"]
     cat.loc[~owner, "rcv_kUSD"] = 0.0
     losses = compute_losses_quick(cat, modules_root, ffe_ft)
     dry = event["event_depth_m"].eq(0)

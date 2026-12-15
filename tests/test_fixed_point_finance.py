@@ -96,6 +96,33 @@ def test_household_tp_uses_each_event_loss_before_insurance(tmp_path, monkeypatc
     assert first.loc[1, "TP"] == pytest.approx(first.loc[2, "TP"])
 
 
+def test_nsi_height_enters_household_tp_before_financial_adjustments(tmp_path, monkeypatch):
+    from modules.nsi_study import NSIStudy
+
+    path = _fixture_config(tmp_path)
+    settings = yaml.safe_load(path.read_bytes())
+    settings["tp_config"]["loss_ratio_source"] = "household"
+    settings["flood"].update(FFE_ft=1, ratio_threshold_owner=0.01, ratio_threshold_renter=0.01)
+    path.write_text(yaml.safe_dump(settings), encoding="utf-8")
+    initial = pd.read_csv(tmp_path / "initial.csv", dtype={"tract_geoid": str})
+    initial["location_source"] = "NSI_2026"
+    initial.to_csv(tmp_path / "initial.csv", index=False)
+    heights = initial[["exposure_point_id"]].assign(always=False, ft=np.where(initial.i.eq(2), 6., 1.))
+    study = NSIStudy(heights, "base", 1)
+    seen = []
+
+    def decisions(state, *args, **kwargs):
+        seen.append(state.set_index("i").TP)
+        return pd.DataFrame({"action": "DN", "ELEV_FT": 0.0, "POLICY_NAME": ""}, index=state.index)
+
+    monkeypatch.setattr(pipeline, "sequential_decision_fast", decisions)
+    main.run_single_scenario(["--config", str(path), "--scenario", "baseline", "--no-plots",
+                              "--out-root", str(tmp_path / "result"), "--years", "1"], nsi_study=study)
+    assert seen[0].loc[1] > seen[0].loc[2]
+    assert study.finance[0].gul.sum() < study.finance[0].baseline_gul.sum()
+    assert study.decisions[0].n.sum() == 4
+
+
 def test_household_tp_uses_tenure_specific_assets_and_requires_valid_amounts():
     finance = pd.DataFrame({"i": [3, 1, 2], "identity": ["renter", "owner", "renter"],
                             "rcv_kUSD": [200.0, 200.0, 0.0], "contents_kUSD": [50.0, 50.0, 0.0],

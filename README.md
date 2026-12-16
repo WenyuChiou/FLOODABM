@@ -1,41 +1,55 @@
-# FLOODABM v2.0.0
+# FLOODABM
 
-FLOODABM simulates household flood losses and adaptation in the Passaic River Basin, New Jersey.
-This checkout runs the 2011–2023 residential-point study. The reporting window is 2012–2023.
-The study starts with 33,129 households in 27 tracts. Fifty adaptation runs share a no-adaptation
-control. Fifty matched stay runs isolate the 2021 relocation choice.
+FLOODABM couples a catastrophe (CAT) flood model with an agent-based model (ABM)
+to simulate how homeowners and renters adapt to repeated floods and how their
+decisions shape long-term flood risk and financial losses.
 
-## Public tests
+Each year, flood damage at a household’s current home influences its decisions.
+Owners and renters can buy insurance. Owners can also elevate their homes or
+accept a buyout, while renters can relocate. These choices affect how much
+households lose in future floods.
 
-Use CPython 3.14.0 from the repository root.
+[![The CAT–ABM framework links flood damage to household decisions that change future exposure, vulnerability, and insurance coverage.](docs/floodabm-framework.png)](docs/floodabm-framework.png)
 
-```powershell
-python -m pip install -r requirements-benchmark.txt pytest==9.0.3
-python -m pytest -q
-python main.py --help
-```
+## Quick start
 
-The public replay evaluates all five fitted predictors, then fixes the choices in a small
-synthetic cohort to exercise a known 2021 move. Other tests cover policy timing, losses,
-archives, plotting and failure checks. They require no research data.
-
-## Reproduce the study
-
-Read the [input contract and replay guide](docs/WRR_NSI.md) for file names, checksums and assumptions.
-The inventory, rental slots, location lookup, map sources and payout comparison are supplied separately.
-A public checkout alone cannot reproduce empirical estimates.
+Use PowerShell on Windows with **Python 3.14.0**. This example runs a small
+simulation with synthetic households and requires no research data.
 
 ```powershell
-python -m pip install -r requirements-figures.txt
-python -m scripts.utilities.reproduce_wrr_nsi --inputs D:\research\inputs --output D:\research\sample
-python -m scripts.utilities.reproduce_wrr_nsi --inputs D:\research\inputs --output D:\research\full --full --figures --check-pixels
+git clone --branch v2.0.0 --depth 1 https://github.com/WenyuChiou/FLOODABM.git
+cd FLOODABM
+python -m venv .venv
+$python = ".\.venv\Scripts\python.exe"
+& $python -m pip install -r requirements-benchmark.txt pytest==9.0.3
+& $python -m pytest -q tests/test_synthetic_replay.py
 ```
 
-The sample checks draws 01, 02 and 50 plus their shared control. The full command validates 101 cases,
-writes annual finance, action and paired relocation tables, and reconstructs the five study images
-and the payout comparison. The map requires local point-level buyer exports. Omit both figure flags
-for a full numerical replay without buyer locations.
+## Run the model
 
-Version 2 replaces the earlier command-line interface. Use the
-[v1.3.0 checkout](https://github.com/WenyuChiou/FLOODABM/tree/v1.3.0) for the previous
-commands and benchmarks. Match the version to the experiment before comparing results.
+To simulate the Passaic River Basin study, you need the separately supplied
+[household, rental, and foundation-height inputs](docs/WRR_NSI.md#external-inputs).
+In the same PowerShell session, set the input path and choose a new output
+folder. Keep both directories outside the repository.
+
+```powershell
+$inputs = "..\study-inputs"
+$output = "..\study-results"
+& $python -m scripts.utilities.reproduce_wrr_nsi --inputs $inputs --output $output
+```
+
+This runs a sample. Add `--full` to run the complete study. Results appear
+under `runs/` and `tables/` in the output folder. See the
+[study guide](docs/WRR_NSI.md) for single runs, figures, and output definitions.
+
+## Citation
+
+> Chiou, W., Yang, Y. C. E., Tanaka, T., Jamrussri, S., & Feng, S. (2026).
+> *FLOODABM: A coupled agent-based and catastrophe flood modeling framework for household flood adaptation*
+> (Version 2.0.0) [Software]. Zenodo. [https://doi.org/10.5281/zenodo.25258122](https://doi.org/10.5281/zenodo.25258122)
+
+[Citation metadata](CITATION.cff)
+
+## License
+
+[MIT License](https://opensource.org/licenses/MIT)
